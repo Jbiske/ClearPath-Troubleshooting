@@ -1,0 +1,22 @@
+Review the existing Clearpath Electron Windows troubleshooting application and implement the next major iteration.
+
+PRIMARY OBJECTIVE:
+Transform Clearpath from a generic Windows Event Viewer dashboard into an investigation-first Windows troubleshooting assistant.
+
+REQUIREMENTS:
+1. Add a primary text input asking the technician to describe the problem being investigated.
+2. Preserve an optional general device health scan.
+3. Create an investigation session model storing the user's problem description, time window, diagnostic categories, collection coverage, findings, and investigation history.
+4. Build a modular diagnostic collector architecture. Begin with Windows applications, Windows Update, and networking using safe, read-only PowerShell collectors.
+5. Select diagnostic modules using deterministic keyword/category matching for now. Do not require AI API access.
+6. Improve event normalization. Do not group on the entire event message. Extract structured evidence and group recurring symptoms using relevant fields.
+7. Correlate related events by time, component, and failure type; distinguish historical failures from subsequent successful recovery.
+8. Build an investigation summary emphasizing relevant evidence, plausible explanations, unknowns, and targeted next steps.
+9. Preserve original event evidence, source names, event IDs, timestamps, collection limitations, and raw details.
+10. Add a visible scan cancellation control, module-specific progress, and informative collection errors.
+11. Retain existing Electron isolation/security protections, local-first behavior, and read-only diagnostics.
+12. Add unit tests covering recurring crashes with varying messages, noisy sources, follow-up success events, partial collection, and event correlation.
+13. Do not add automatic repair or execution of AI-generated scripts.
+14. Do not invent diagnostic conclusions or confidence percentages. Explicitly represent uncertain or incomplete evidence.
+
+Keep the existing visual identity where practical, but redesign the main workflow around targeted troubleshooting. Implement and test the functionality, then document limitations and Windows-specific validation steps.
