@@ -1,6 +1,6 @@
 {
   "name": "clearpath-windows-diagnostics",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A local Windows troubleshooting assistant",
   "author": "Clearpath",
   "main": "desktop/main.mjs",
@@ -16,7 +16,7 @@
     "productName": "Clearpath",
     "directories": { "output": "release-desktop" },
     "files": ["desktop/**", "lib/**", "public/**", "package.json"],
-    "extraResources": [{ "from": "scripts/collect.ps1", "to": "collect.ps1" }],
+    "extraResources": [{ "from": "scripts/collectors", "to": "collectors", "filter": ["*.ps1"] }],
     "win": { "icon": "assets/clearpath.ico", "signExecutable": false, "requestedExecutionLevel": "asInvoker" },
     "portable": { "artifactName": "Clearpath-${version}-Portable.exe" },
     "nsis": { "artifactName": "Clearpath-${version}-Setup.exe", "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "createStartMenuShortcut": true, "deleteAppDataOnUninstall": false }

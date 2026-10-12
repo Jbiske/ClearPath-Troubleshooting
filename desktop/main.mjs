@@ -3,13 +3,19 @@ import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { demo } from '../lib/demo.mjs';
-import { collect, validateHours } from '../lib/collect.mjs';
+import { collectInvestigation } from '../lib/collect-investigation.mjs';
+import { selectModules, validateRequest } from '../lib/modules.mjs';
+import { recordAction } from '../lib/investigation.mjs';
+import { migrateLegacyReport } from '../lib/analyze.mjs';
 import { allowedReference, validateSavedScans, validateExport } from '../lib/desktop-policy.mjs';
 const root = fileURLToPath(new URL('../',import.meta.url));
 const entry = path.join(root,'public','index.html');
 const entryUrl = pathToFileURL(entry).href;
 let win, scanController;
 let storageQueue = Promise.resolve();
+const sessions = new Map();
+let savedSessions = [];
+let historyLoaded = false;
 app.setName('Clearpath');
 app.setAppUserModelId('local.clearpath.diagnostics');
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -25,27 +31,45 @@ function handle(channel, callback) {
 }
 async function start() {
   nativeTheme.themeSource = 'dark';
-  const scanFile = path.join(app.getPath('userData'),'saved-scans.json');
+  const scanFile = path.join(app.getPath('userData'),'investigations.json');
+  async function loadHistory() {
+    await storageQueue;
+    if (historyLoaded) return savedSessions;
+    try { savedSessions=JSON.parse(await readFile(scanFile,'utf8')); }
+    catch(error) {
+      if (error.code!=='ENOENT') throw new Error('Saved investigations could not be read. Existing data has been preserved.');
+      try { const legacy=JSON.parse(await readFile(path.join(app.getPath('userData'),'saved-scans.json'),'utf8'));validateSavedScans(legacy);savedSessions=legacy.map(migrateLegacyReport); }
+      catch(legacyError) { if(legacyError.code!=='ENOENT') throw new Error('Legacy scans could not be read. Existing data has been preserved.');savedSessions=[]; }
+    }
+    validateSavedScans(savedSessions);
+    historyLoaded=true;
+    return savedSessions;
+  }
+  function storeHistory(next) {
+    const json=validateSavedScans(next);
+    const task=storageQueue.then(async()=>{await mkdir(path.dirname(scanFile),{recursive:true});await writeFile(`${scanFile}.tmp`,json,'utf8');await rename(`${scanFile}.tmp`,scanFile);savedSessions=next;return next;});
+    storageQueue=task.catch(()=>{});
+    return task;
+  }
+  const remember=session=>{sessions.set(session.id,session);if(sessions.size>20)sessions.delete(sessions.keys().next().value);return session;};
   handle('session', () => ({liveAvailable:process.platform === 'win32',version:app.getVersion()}));
-  handle('demo', hours => demo(validateHours(hours)));
-  handle('scan', async hours => {
-    validateHours(hours);
+  handle('plan', request => selectModules(request));
+  handle('demo', request => remember(demo(validateRequest(request))));
+  handle('investigate', async input => {
+    const request=validateRequest(input);
     if (scanController) throw new Error('A scan is already running.');
+    const previous=request.sessionId ? sessions.get(request.sessionId) : undefined;
+    if(request.sessionId && !previous) throw new Error('Open the saved investigation before rerunning it.');
     scanController = new AbortController();
-    try { return await collect(app.isPackaged ? path.join(process.resourcesPath,'collect.ps1') : path.join(root,'scripts','collect.ps1'),hours,scanController.signal); }
+    try { return remember(await collectInvestigation(app.isPackaged ? path.join(process.resourcesPath,'collectors') : path.join(root,'scripts','collectors'),request,{previous,signal:scanController.signal,onProgress:progress=>{if(win&&!win.webContents.isDestroyed())win.webContents.send('clearpath:progress',progress);}})); }
     finally { scanController = undefined; }
   });
-  handle('load-scans', async () => {
-    await storageQueue;
-    try { const scans = JSON.parse(await readFile(scanFile,'utf8')); validateSavedScans(scans); return scans; }
-    catch(error) { if (error.code === 'ENOENT') return []; throw new Error('Saved scans could not be read. Existing saved data has been preserved.'); }
-  });
-  handle('save-scans', scans => {
-    const json = validateSavedScans(scans);
-    const task = storageQueue.then(async () => { await mkdir(path.dirname(scanFile),{recursive:true}); await writeFile(`${scanFile}.tmp`,json,'utf8'); await rename(`${scanFile}.tmp`,scanFile); return true; });
-    storageQueue = task.catch(() => {});
-    return task;
-  });
+  handle('cancel',()=>{if(!scanController)return {accepted:false};scanController.abort();return {accepted:true};});
+  handle('load-scans',loadHistory);
+  handle('open-investigation',async id=>{const saved=(await loadHistory()).find(s=>s.id===id);if(!saved)throw new Error('Saved investigation not found.');return remember(structuredClone(saved));});
+  handle('save-investigation',async id=>{const session=sessions.get(id);if(!session)throw new Error('Investigation not found.');await loadHistory();return storeHistory([structuredClone(session),...savedSessions.filter(s=>s.id!==id)].slice(0,10));});
+  handle('clear-history',async()=>{await loadHistory();return storeHistory([]);});
+  handle('note',action=>{if(scanController)throw new Error('Wait for collection to finish before recording notes.');const session=sessions.get(action?.sessionId);if(!session)throw new Error('Investigation not found.');return recordAction(session,action);});
   handle('export', async payload => {
     const {name,text} = validateExport(payload);
     const result = await dialog.showSaveDialog(win,{title:'Export diagnostic report',defaultPath:path.join(app.getPath('documents'),name),filters:[{name:'Markdown report',extensions:['md']}],properties:['showOverwriteConfirmation','createDirectory']});

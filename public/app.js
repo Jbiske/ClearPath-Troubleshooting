@@ -1,140 +1,104 @@
-const paths = {
-  check:'m5 12 4 4L19 6', monitor:'M3 4h18v13H3z M8 21h8 M12 17v4', grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
-  layers:'m12 3 10 6-10 6L2 9z M2 14l10 6 10-6 M2 18l10 6 10-6', history:'M3 11a9 9 0 1 1 2 7 M3 4v7h7 M12 7v5l3 2',
-  shield:'m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z m-4 9 3 3 5-6', settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2',
-  lock:'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3', download:'M12 3v12 m-5-5 5 5 5-5 M4 16v5h16v-5', spark:'m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z',
-  scan:'M8 3H3v5 M16 3h5v5 M21 16v5h-5 M8 21H3v-5 M7 12h10', arrow:'M4 12h16 m-6-6 6 6-6 6', clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3 2',
-  alert:'m12 3 10 18H2z M12 9v5 M12 17v.1', search:'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 m5 12 6 6', bookmark:'M6 3h12v18l-6-4-6 4z',
-  info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 11v6 M12 7v.1', hand:'M8 12V5a2 2 0 0 1 4 0v7 M12 10V4a2 2 0 0 1 4 0v9 M16 10V7a2 2 0 0 1 4 0v9c0 5-3 6-6 6H9l-6-8a2 2 0 0 1 3-2l2 2',
-  close:'m6 6 12 12 M6 18 18 6', app:'M3 4h18v16H3z M3 9h18 M6 6.5h.1 M9 6.5h.1', update:'M20 8a8 8 0 0 0-14-3L3 8 M3 3v5h5 M4 16a8 8 0 0 0 14 3l3-3 M21 21v-5h-5',
-  service:'M4 5h16v5H4z M4 14h16v5H4z M7 7.5h.1 M7 16.5h.1 M13 7.5h4 M13 16.5h4', folder:'M3 6h7l2 3h9v12H3z', file:'M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h6', repeat:'M4 7h14l3 3 M18 4l3 3-3 3 M20 17H6l-3-3 M6 20l-3-3 3-3'
-};
-const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || paths.info}"/></svg>`;
-const $ = id => document.getElementById(id);
-const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon));
-const desktop = window.clearpath;
-let report, session, category = 'All', view = 'overview', busy = false, saving = false, storageAvailable = true;
-let reviewed = new Set(), tried = new Map();
-let saved = [];
-const severityLabel = { attention:'Needs attention', review:'Worth checking', background:'Low priority' };
-const tone = f => ({attention:'amber',review:'blue',background:'green'}[f.severity]);
-const findingIcon = f => ({crash:'app',update:'update',installer:'download',power:'alert',service:'service',generic:'info'}[f.kind]);
-const sourceNames = {'Application':'Application events','System':'System events','Setup':'Installation events','Microsoft-Windows-WindowsUpdateClient/Operational':'Windows Update','Microsoft-Windows-DeviceSetupManager/Admin':'Device setup'};
-function ago(time) {
-  const minutes = Math.max(0,Math.floor((Date.now()-new Date(time))/60000));
-  return minutes < 1 ? 'Just now' : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.floor(minutes/60)} hr ago` : `${Math.floor(minutes/1440)} days ago`;
+import { icon } from './icons.js';
+import { buildReport } from './report.js';
+const $=id=>document.getElementById(id);
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const date=value=>value?new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'medium'}):'Not available';
+const api=window.clearpath;
+const names={applications:'Applications','windows-update':'Windows Update',networking:'Networking',system:'System context'};
+const states={'recovery-observed':'Later success recorded','failure-after-success':'Failure after success','no-recovery-observed':'No recovery collected',context:'Context',unknown:'Outcome unclassified'};
+let report,saved=[],mode='targeted',manual=false,busy=false,saving=false,view='investigation',planVersion=0,evidenceLimit=80,detailId,detailLimit=20;
+document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
+const checkboxes=[...document.querySelectorAll('.module-options input')];
+function notify(message,error=false) { $('notice').textContent=message;$('notice').hidden=false;$('notice').classList.toggle('coverage-error',error); }
+function toast(message) { $('toast').textContent=message;$('toast').hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').hidden=true,4500); }
+function request() { const input={mode,problemDescription:$('problem').value.trim(),hours:Number($('hours').value)};if(manual)input.categories=checkboxes.filter(c=>c.checked).map(c=>c.value);return input; }
+async function updatePlan() {
+  const version=++planVersion,input=request();
+  if(!input.problemDescription && mode==='targeted') { $('selection-reason').textContent=manual?'Manual module selection. Add the problem description before collecting.':'Describe the problem to suggest modules, or choose them yourself.';if(!manual)checkboxes.forEach(c=>c.checked=false);return; }
+  if(manual && !input.categories.length) { $('selection-reason').textContent='Select at least one module, or use suggested modules.';return; }
+  try { const plan=await api.getPlan(input);if(version!==planVersion)return;if(!manual)checkboxes.forEach(c=>c.checked=plan.categories.includes(c.value));$('selection-reason').textContent=`${plan.method==='manual'?'Manual selection':plan.method==='fallback'?'No keywords matched — core modules selected for exploration':plan.method==='general'?'General scan': 'Suggested from your description'}: ${plan.reasons.map(r=>`${names[r.moduleId]} — ${r.reason}`).join(' · ')}`; }
+  catch(error) { if(version===planVersion)$('selection-reason').textContent=error.message; }
 }
-const date = value => new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
-function notify(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(notify.timer); notify.timer = setTimeout(() => $('toast').hidden = true, 4000); }
-function setReport(data) { report = data; reviewed = new Set(); tried = new Map(); render(); }
+function setMode(value) { mode=value;manual=false;$('problem').required=mode==='targeted';$('problem').placeholder=mode==='targeted'?'For example: Outlook crashes when I open an email, and Wi-Fi keeps disconnecting.':'Optional: describe a symptom to keep with the general scan.';for(const key of ['targeted','general']){$(`${key}-mode`).classList.toggle('active',mode===key);$(`${key}-mode`).setAttribute('aria-pressed',String(mode===key));}$('mode-help').textContent=mode==='targeted'?'Describe the affected app or feature and what goes wrong. Keywords suggest diagnostic modules; you can change them below.':'Check all diagnostic modules for general context. Findings still need to match an actual symptom.';updatePlan(); }
+function setBusy(value) { busy=value;$('scan-progress').hidden=!value;document.querySelectorAll('#investigation-form button,#investigation-form input,#investigation-form textarea,#investigation-form select').forEach(el=>el.disabled=value);for(const id of ['rerun-button','save-button','export-button','clear-history'])$(id).disabled=value;$('cancel-button').disabled=false;$('cancel-button').textContent='Cancel collection';if(value)$('scan-progress').scrollIntoView({block:'start'}); }
+async function collect(input,example=false) {
+  if(busy)return;
+  if(input.mode==='targeted' && !input.problemDescription)return notify('Describe the problem before investigating.',true);
+  if(input.categories && !input.categories.length)return notify('Select at least one diagnostic module.',true);
+  $('notice').hidden=true;
+  try {
+    if(!example) {setBusy(true);$('module-progress').textContent='Preparing diagnostic modules…';}
+    const data=await (example?api.getDemo(input):api.investigate(input));setReport(data);
+    if(data.status==='cancelled')notify('Collection cancelled. Evidence from completed modules is retained.');
+    else if(['partial','failed'].includes(data.status))notify('Collection is incomplete. Review source errors and limitations before drawing conclusions.',true);
+    else if(example)notify('Sample investigation loaded. These events are illustrative; no device data was read.');
+  } catch(error) {notify(error.message,true);} finally {if(!example)setBusy(false);}
+}
+function setReport(data) {report=data;evidenceLimit=80;detailId=undefined;$('detail-dialog').close();$('investigation-result').hidden=false;render();setView('investigation');$('investigation-result').scrollIntoView({block:'start'});}
 function render() {
-  if (!report) return;
-  const fs = report.findings;
-  $('nav-count').textContent = fs.length;
-  $('finding-count').textContent = fs.length;
-  $('attention-count').textContent = fs.filter(f => f.severity === 'attention').length;
-  $('review-count').textContent = fs.filter(f => f.severity === 'review').length;
-  $('event-count').textContent = report.eventCount;
-  $('mode-tag').textContent = report.mode === 'demo' ? 'SAMPLE DATA' : 'LIVE SCAN';
-  $('mode-tag').classList.toggle('live',report.mode === 'live');
-  $('scan-description').textContent = report.mode === 'demo' ? 'Illustrative findings. These are not from your PC.' : `${report.device.name} · ${report.device.os}`;
-  $('scan-time').textContent = `Scanned ${date(report.collectedAt)}`;
-  $('sources').innerHTML = report.sources.map(s => `<div class="source"><span class="source-icon">${icon(s.name === 'Application' ? 'app' : s.name === 'System' ? 'monitor' : s.name === 'Setup' ? 'folder' : s.name.includes('Update') ? 'update' : 'settings')}</span><span>${esc(sourceNames[s.name] || s.name)}</span><span class="source-status ${s.status === 'read' ? '' : 'unavailable'}" title="${esc(s.reason || `${s.count} matching events${s.capped ? '; collection limit reached' : ''}`)}">${icon(s.status === 'read' ? 'check' : 'info')}${s.status === 'read' ? (s.capped ? 'Limited' : 'Checked') : 'Skipped'}</span></div>`).join('');
-  const available = report.sources.filter(s => s.status === 'read').length;
-  $('coverage-summary').textContent = `${available} of ${report.sources.length} sources checked`;
-  $('next-title').textContent = fs.length ? 'Recognize something?' : 'Nothing surfaced here.';
-  $('next-copy').textContent = fs.length ? 'Open a finding that matches what you experienced. We’ll walk through the evidence and a few things to try.' : 'No matching warnings or failures were collected in this window. That doesn’t rule out a problem. Try a wider window or another diagnostic source.';
-  $('next-button').hidden = !fs.length;
-  $('save-button').disabled = !storageAvailable;
-  renderFindings(); renderHistory();
+  if(!report)return;
+  $('nav-count').textContent=report.events.length;
+  $('mode-tag').textContent=report.mode==='demo'?'SAMPLE DATA':'DEVICE EVIDENCE';$('result-status').textContent=report.status;$('result-problem').textContent=report.problemDescription||'General device health scan';$('result-window').textContent=`${report.device.name} · ${date(report.timeWindow.start)} → ${date(report.timeWindow.end)} · ${report.diagnosticCategories.map(id=>names[id]).join(', ')}`;
+  const relevant=report.findings.filter(f=>f.relevance.rank<=1 && !['context','unknown'].includes(f.status));
+  $('metrics').innerHTML=[[relevant.length,'Relevant failure groups','Compare to the symptom'],[report.findings.filter(f=>f.status==='recovery-observed').length,'Later successes recorded','Successful attempts, not a health verdict'],[report.events.length,'Unique events retained','Full evidence remains available']].map(([count,label,caption])=>`<div class="metric"><div><span>${esc(label)}</span><strong>${count}</strong><span class="metric-caption">${esc(caption)}</span></div></div>`).join('');
+  $('summary').innerHTML='<h2>Investigation summary</h2>'+[['evidence','Relevant evidence'],['explanations','Plausible explanations'],['nextSteps','Targeted next steps']].map(([key,title])=>`<div class="summary-section"><h3>${title}</h3>${report.summary[key].length?`<ul>${report.summary[key].map(item=>`<li>${item.findingId?`<button class="summary-link" data-finding="${esc(item.findingId)}">${esc(item.text)}</button>`:esc(item.text)}</li>`).join('')}</ul>`:'<p>No specific lead was established in the collected evidence.</p>'}</div>`).join('')+`<details class="summary-section" ${report.status!=='completed'?'open':''}><summary>Unknowns and limitations (${report.summary.unknowns.length})</summary><ul>${report.summary.unknowns.map(text=>`<li>${esc(text)}</li>`).join('')}</ul></details>`;
+  $('sources').innerHTML=report.diagnosticCategories.map(id=>`<div class="coverage-item"><strong>${esc(names[id])} · ${esc(report.moduleProgress.find(m=>m.moduleId===id)?.status||'unknown')}</strong><p>${esc(report.selection.reasons.find(r=>r.moduleId===id)?.reason||'')}</p></div>`+report.collectionCoverage.filter(c=>c.moduleId===id).map(c=>`<div class="coverage-item"><strong>${esc(c.name)}</strong><p>${esc(c.kind==='snapshot'?'Local snapshot':c.log||'Event source')} · ${esc(c.status)} · ${c.count||0} entries${c.capped?' · limit reached':''}</p>${c.error?`<p class="coverage-error">${esc(c.error.code)}: ${esc(c.error.message)}</p><details><summary>Error details</summary><pre>${esc(JSON.stringify(c.error,null,2))}</pre></details>`:''}${c.reason?`<p>${esc(c.reason)}</p>`:''}${c.filter?`<details><summary>Query scope${c.limit?` · cap ${c.limit}`:''}</summary><pre>${esc(JSON.stringify(c.filter,null,2))}</pre></details>`:''}</div>`).join('')).join('');
+  $('snapshots').innerHTML=report.snapshots.length?report.snapshots.map(s=>`<details class="coverage-item"><summary>${esc(s.name)}</summary><p>Collected ${esc(date(s.collectedAt))}; current configuration only.</p><pre>${esc(JSON.stringify(s.details,null,2))}</pre></details>`).join(''):'<p class="empty-state">No configuration snapshots collected.</p>';
+  $('activity').innerHTML=`<p class="muted">${report.runs.length} prior run summary(s). Detailed evidence belongs to this run.</p>`+report.history.slice(-8).reverse().map(h=>`<div class="activity-item"><time>${esc(date(h.time))}</time>${esc(h.detail)}</div>`).join('')+`<details><summary>Full activity and prior runs</summary><pre>${esc(JSON.stringify({history:report.history,runs:report.runs},null,2))}</pre></details>`;
+  renderFindings();renderEvidence();
 }
 function renderFindings() {
-  if (!report) return;
-  const query = $('search').value.trim().toLowerCase();
-  const findings = report.findings.filter(f => (category === 'All' || (category === 'Apps' ? ['Apps','Installs'].includes(f.category) : category === 'Windows' ? ['System','Updates'].includes(f.category) : f.category === 'Devices')) && `${f.title} ${f.summary} ${f.evidence.map(e => `${e.id} ${e.provider} ${e.message}`).join(' ')}`.toLowerCase().includes(query));
-  $('findings').innerHTML = findings.length ? findings.map(f => `<article class="finding" role="button" tabindex="0" data-finding="${esc(f.id)}" aria-label="Investigate ${esc(f.title)}"><span class="finding-icon ${tone(f)}">${icon(findingIcon(f))}</span><div class="finding-body"><div class="finding-title-row"><div class="finding-title"><h3>${esc(f.title)}</h3>${reviewed.has(f.id) ? '<span class="reviewed-label">Reviewed ✓</span>' : ''}</div><span class="severity ${f.severity}">${severityLabel[f.severity]}</span></div><p>${esc(f.summary)}</p><div class="finding-footer"><div class="finding-meta"><span>${icon('clock')}${ago(f.lastSeen)}</span><span>·</span><span>${f.count > 1 ? icon('repeat') : ''}${f.count} ${f.count === 1 ? 'event' : 'events'}</span><span>·</span><span>${esc(f.category)}</span></div><span class="finding-action">Investigate ${icon('arrow')}</span></div></div></article>`).join('') : `<div class="empty-state">${icon('check')}<h3>${report.findings.length ? 'No findings match this view.' : 'No matching events collected.'}</h3><p>${report.findings.length ? 'Try another category or clear your search.' : 'Try a wider time window. Unavailable sources and issues that do not produce events may still need investigation.'}</p></div>`;
+  if(!report)return;const q=$('finding-search').value.toLowerCase(),cat=$('category').value;
+  const results=report.findings.filter(f=>(cat==='all'||f.category===cat)&&($('show-context').checked||f.severity!=='background')&&(!q||`${f.title} ${f.component} ${f.evidence.map(e=>`${e.provider} ${e.id} ${e.message}`).join(' ')}`.toLowerCase().includes(q)));
+  $('findings').innerHTML=results.length?results.map(f=>`<button class="finding-card" data-finding="${esc(f.id)}"><span class="finding-icon ${f.severity==='attention'?'amber':'blue'}">${icon(f.category==='applications'?'app':f.category==='windows-update'?'update':'info')}</span><div class="finding-main"><span class="finding-status ${esc(f.status)}">${esc(states[f.status])}</span><h3>${esc(f.title)}</h3><p>${esc(f.summary)}</p><div class="finding-meta"><span>${esc(f.relevance.label)}</span><span>${f.count} ${f.status==='context'?'context':f.status==='unknown'?'unclassified':'failure'} event(s)</span><span>Latest ${esc(date(f.lastSeen))}</span>${report.notes.reviewed.includes(f.id)?'<span>Reviewed</span>':''}</div></div><span>${icon('arrow')}</span></button>`).join(''):'<p class="empty-state">No findings match these filters. Check original evidence, collection coverage, or enable background context. An empty result does not establish a healthy device.</p>';
 }
-function showFinding(id) {
-  const f = report.findings.find(f => f.id === id); if (!f) return;
-  const completed = tried.get(id) || new Set();
-  $('detail-content').innerHTML = `<div class="detail-header"><span class="severity ${f.severity}">${severityLabel[f.severity]}</span><h2>${esc(f.title)}</h2><p>${esc(f.summary)}</p><div class="detail-meta"><span>${esc(f.category)}</span><span>${f.count} recorded ${f.count === 1 ? 'event' : 'events'}</span><span>Latest: ${esc(date(f.lastSeen))}</span></div></div><div class="confidence-note"><strong>${esc(f.confidence)}</strong><br>${report.mode === 'demo' ? 'Sample evidence only. ' : ''}These logs describe past events. Match them to your symptoms before deciding what to change.</div><section class="detail-section"><h3>What this means</h3><p>${esc(f.meaning)}</p></section><section class="detail-section"><h3>Things to try, in order</h3>${f.steps.map((step,i) => `<label class="step"><input type="checkbox" data-step="${i}" data-id="${id}" ${completed.has(i) ? 'checked' : ''}><span>${esc(step)}</span></label>`).join('')}<p class="steps-note">Check a step to record that you tried it. This does not confirm the issue is fixed.</p></section><section class="detail-section"><h3>The original evidence</h3>${f.evidence.map((e,i) => `<details class="evidence" ${i === 0 ? 'open' : ''}><summary>${esc(e.provider)} · Event ${e.id} · ${esc(date(e.time))}</summary><div class="evidence-meta">Log: ${esc(e.log)}<br>Record: ${esc(e.recordId)} · Level: ${esc(({1:'Critical',2:'Error',3:'Warning'})[e.level] || e.level)}</div><pre>${esc(e.message)}</pre></details>`).join('')}</section>${f.link ? `<a class="doc-link" href="${esc(f.link)}" target="_blank" rel="noopener noreferrer">Microsoft troubleshooting reference ↗</a>` : ''}<div class="detail-bottom"><button class="button primary" id="review-finding">${reviewed.has(id) ? 'Reviewed ✓' : 'Mark as reviewed'}</button><button class="button secondary" id="export-finding">${icon('download')}Export finding</button></div>`;
-  $('review-finding').onclick = () => { reviewed.add(id); $('review-finding').textContent = 'Reviewed ✓'; renderFindings(); notify('Marked as reviewed. No system changes made.'); };
-  $('export-finding').onclick = () => download([f]);
-  $('detail-content').querySelectorAll('[data-step]').forEach(el => el.onchange = () => { const steps = tried.get(id) || new Set(); el.checked ? steps.add(Number(el.dataset.step)) : steps.delete(Number(el.dataset.step)); tried.set(id,steps); });
-  if (!$('detail-dialog').open) $('detail-dialog').showModal();
-  $('detail-dialog').scrollTop = 0;
+function rawEvent(e,open=false) {
+  return `<details class="raw-event" ${open?'open':''}><summary>${esc(e.provider)} · ID ${e.id} · ${esc(date(e.time))} · ${esc(e.outcome)}</summary><dl class="detail-meta">${[['Event key',e.eventKey],['Log',e.log],['Source',e.sourceName||e.moduleId],['Record ID',e.recordId],['Time (UTC)',e.time],['Level',e.level],['Activity ID',e.activityId||'Not supplied']].map(([key,value])=>`<dt>${key}</dt><dd>${esc(value)}</dd>`).join('')}</dl>${e.truncatedFields?.length?`<p class="coverage-error">Truncated: ${esc(e.truncatedFields.join(', '))}</p>`:''}${e.renderError?`<p class="coverage-error">Message rendering error: ${esc(e.renderError)}</p>`:''}<h3>Original message</h3><pre>${esc(e.message||'(No rendered message)')}</pre><h3>Named event fields</h3><pre>${esc(JSON.stringify(e.data,null,2))}</pre><h3>Ordered event properties</h3><pre>${esc(JSON.stringify(e.properties,null,2))}</pre><h3>Raw XML</h3><pre>${esc(e.xml||'(Not collected in this report)')}</pre><details><summary>All raw and normalized details</summary><pre>${esc(JSON.stringify(e,null,2))}</pre></details></details>`;
 }
-async function download(findings = report.findings) {
-  if (!report) return;
-  const lines = ['# Clearpath diagnostic report', '', `Mode: ${report.mode === 'demo' ? 'SAMPLE DATA — not from this device' : 'Live Windows scan'}`, `Device: ${report.device.name}`, `Operating system: ${report.device.os}`, `Collected: ${report.collectedAt}`, `Time window: ${report.hours} hours`, `Events collected: ${report.eventCount}`, '', '## Collection scope', ...report.sources.map(s => `- ${s.name}: ${s.status}; ${s.count} events${s.capped ? ' (250-event limit reached)' : ''}${s.reason ? `; ${s.reason}` : ''}`), '', 'Historical events are clues, not proof that a problem is currently active. No repairs were performed.', 'This report may contain device names, file paths, or other personal information from logs. Review it before sharing.', ''];
-  findings.forEach(f => lines.push(`## ${f.title}`, `${severityLabel[f.severity]} | ${f.confidence} | ${f.count} event(s)`, `Reviewed by user: ${reviewed.has(f.id) ? 'Yes' : 'No'}`, '', f.summary, '', f.meaning, '', 'Suggested checks:', ...f.steps.map((s,i) => `- [${tried.get(f.id)?.has(i) ? 'x' : ' '}] ${s}`), '', 'Original evidence:', ...f.evidence.map(e => `\n${e.time} | ${e.log} | ${e.provider} | Event ${e.id} | Record ${e.recordId}\n${e.message}`), f.link ? `\nReference: ${f.link}` : '', ''));
-  try {
-    const result = await desktop.exportReport({text:lines.join('\n'),name:`clearpath-${report.mode}-${new Date(report.collectedAt).toISOString().slice(0,10)}.md`});
-    if (result.saved) notify('Report exported. Review log details before sharing.');
-  } catch(error) { notify(error.message); }
+function showFinding(id,reset=true) {
+  const f=report?.findings.find(f=>f.id===id);if(!f)return;detailId=id;if(reset)detailLimit=20;
+  const related=report.correlations.filter(c=>c.findingIds.includes(f.id));
+  $('detail-content').innerHTML=`<span class="finding-status ${esc(f.status)}">${esc(states[f.status])}</span><h2>${esc(f.title)}</h2><p>${esc(f.certainty)} · ${f.count} ${f.status==='context'?'context':f.status==='unknown'?'unclassified':'failure'} event(s)</p><h3>What this means</h3><p>${esc(f.meaning)}</p><h3>Why it is relevant</h3><p>${esc(f.relevance.reason)}</p><h3>Recovery evidence</h3><p>${f.status==='recovery-observed'?'A matching success followed the latest failure. It shows a successful attempt, not proof that the reported symptom is resolved.':f.status==='failure-after-success'?'A matching success was followed by another failure. Check the latest attempt and the current symptom.':f.status==='context'?'This entry is context, not a confirmed fault.':'No matching later success was collected. This may reflect collection scope, missing logs, or a failure without a recorded recovery. It does not prove a current fault.'}</p><h3>Structured symptom</h3><pre>${esc(JSON.stringify(f.structured,null,2))}</pre>${related.length?`<h3>Related evidence — causation not established</h3>${related.map(c=>`<p>${esc(c.reason)}</p>${c.findingIds.filter(fid=>fid!==f.id).map(fid=>`<button class="text-button" data-finding="${esc(fid)}">${esc(report.findings.find(other=>other.id===fid)?.title||'Related finding')}</button>`).join('')}`).join('')}`:''}<h3>Targeted manual steps</h3>${f.steps.map((step,i)=>`<label class="manual-step"><input type="checkbox" data-step="${i}" ${report.notes.tried[id]?.includes(i)?'checked':''}><span>${esc(step)}</span></label>`).join('')}<p>Checking a step records that you tried it. It does not mark the problem fixed. Save the investigation to retain notes after closing.</p><button id="review-finding" class="button secondary" ${report.notes.reviewed.includes(id)?'disabled':''}>${report.notes.reviewed.includes(id)?'Reviewed':'Mark reviewed'}</button>${f.link?` <button class="text-button" data-reference="${esc(f.link)}">Microsoft reference ↗</button>`:''}<h3>Original evidence (${f.evidence.length})</h3><p>Includes matched successes and any later failures used to assess recovery. Timestamps are displayed locally; exact UTC values remain in the details.</p>${f.evidence.slice(0,detailLimit).map(e=>rawEvent(e)).join('')}${f.evidence.length>detailLimit?'<button id="more-detail" class="button secondary">Load more evidence</button>':''}`;
+  if(!$('detail-dialog').open)$('detail-dialog').showModal();
 }
-async function scan() {
-  if (busy) return;
-  busy = true; $('scan-button').disabled = true; $('demo-button').disabled = true; $('hours').disabled = true; $('notice').hidden = true; $('scan-progress').hidden = false; document.body.classList.add('scanning');
-  let timer;
-  try {
-    timer = setTimeout(() => $('progress-label').textContent = 'Still collecting diagnostic evidence…',10000);
-    const data = await desktop.scan(Number($('hours').value));
-    setReport(data);
-    const skipped = data.sources.filter(s => s.status !== 'read').length;
-    const capped = data.sources.some(s => s.capped);
-    if (skipped || capped) { $('notice').textContent = `Scan complete with limited coverage. ${skipped ? `${skipped} source(s) could not be read. ` : ''}${capped ? 'At least one source reached the 250-event limit. ' : ''}Open “View scope” for details.`; $('notice').hidden = false; }
-    notify('Scan complete. No changes were made to Windows.');
-  } catch(e) { $('notice').textContent = `${e.message} ${report?.mode === 'demo' ? 'The findings below are still sample data.' : 'The previous scan is still displayed.'}`; $('notice').hidden = false; }
-  finally { clearTimeout(timer); busy = false; $('scan-button').disabled = false; $('demo-button').disabled = false; $('hours').disabled = false; $('scan-progress').hidden = true; $('progress-label').textContent = 'Reading Windows event logs…'; document.body.classList.remove('scanning'); }
+function renderEvidence() {
+  const q=$('evidence-search').value.toLowerCase();const list=(report?.events||[]).filter(e=>!q||`${e.id} ${e.provider} ${e.log} ${e.component} ${e.message}`.toLowerCase().includes(q));
+  $('evidence-list').innerHTML=!report?'<p class="empty-state">Start an investigation or open a saved one to see evidence.</p>':list.length?list.slice(0,evidenceLimit).map(e=>`<button class="evidence-row" data-event="${esc(e.eventKey)}"><strong>${esc(e.provider)} · ID ${e.id} · ${esc(e.component||'Component unknown')}</strong><span>${esc(date(e.time))} · ${esc(e.outcome)} · ${esc(e.log)}</span></button>`).join(''):'<p class="empty-state">No matching evidence. Review collection coverage before ruling out a cause.</p>';
+  $('more-evidence').hidden=list.length<=evidenceLimit;
 }
-function setView(next) {
-  view = next; document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active',b.dataset.view === view));
-  $('page-name').textContent = ({overview:'Overview',findings:'All findings',history:'Saved scans'})[view];
-  $('overview-content').hidden = view !== 'overview'; $('results-layout').hidden = view === 'history'; $('history-content').hidden = view !== 'history';
-  $('findings-heading').firstChild.textContent = view === 'findings' ? 'All findings ' : 'Your findings ';
-  renderHistory();
+function renderHistory() { $('history-list').innerHTML=saved.length?saved.map(s=>`<button class="history-card" data-saved="${esc(s.id)}"><strong>${esc(s.problemDescription||'General device health scan')}</strong><p>${s.mode==='demo'?'SAMPLE · ':''}${esc(s.status)} · ${esc(date(s.collectedAt||s.updatedAt))} · ${s.events?.length||0} events · ${s.history?.length||0} activity entries</p></button>`).join(''):'<p class="empty-state">No saved investigations. Save a completed or partial investigation to keep its evidence and notes here.</p>'; }
+function setView(next) {window.scrollTo({top:0});view=next;for(const name of ['investigation','evidence','history'])$(`${name}-view`).hidden=name!==view;document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('page-name').textContent=view[0].toUpperCase()+view.slice(1);if(view==='history')renderHistory();if(view==='evidence')renderEvidence();}
+async function note(action) { try {report=await api.note({sessionId:report.id,findingId:detailId,...action});render();if(action.type==='review')showFinding(detailId,false);} catch(error) {toast(error.message);if(detailId)showFinding(detailId,false);} }
+$('investigation-form').addEventListener('submit',event=>{event.preventDefault();collect(request());});
+$('problem').addEventListener('input',()=>{clearTimeout(updatePlan.timer);++planVersion;updatePlan.timer=setTimeout(updatePlan,180);});
+$('hours').addEventListener('change',updatePlan);
+checkboxes.forEach(c=>c.addEventListener('change',()=>{manual=true;updatePlan();}));
+$('suggest-modules').onclick=()=>{manual=false;updatePlan();};
+$('targeted-mode').onclick=()=>setMode('targeted');$('general-mode').onclick=()=>setMode('general');
+$('demo-button').onclick=()=>{const input=request();if(input.mode==='targeted'&&!input.problemDescription){input.problemDescription='Outlook crashes when Wi-Fi disconnects; Windows updates also fail.';$('problem').value=input.problemDescription;manual=false;delete input.categories;updatePlan();}collect(input,true);};
+$('rerun-button').onclick=()=>{if(report)collect({mode:report.scanMode,problemDescription:report.problemDescription,hours:report.timeWindow.hours,categories:report.diagnosticCategories,sessionId:report.id});};
+$('cancel-button').onclick=async()=>{try {const result=await api.cancel();if(result.accepted){$('cancel-button').disabled=true;$('cancel-button').textContent='Cancelling…';}}catch(error){notify(error.message,true);}};
+$('save-button').onclick=async()=>{if(!report||saving)return;saving=true;$('save-button').disabled=true;try{saved=await api.saveInvestigation(report.id);renderHistory();toast('Investigation saved on this device.');}catch(error){notify(error.message,true);}finally{saving=false;$('save-button').disabled=busy;}};
+$('export-button').onclick=async()=>{if(!report)return;try {const result=await api.exportReport({name:`clearpath-${report.mode}-${new Date().toISOString().slice(0,10)}.md`,text:buildReport(report)});if(result.saved)toast('Evidence report exported.');}catch(error){notify(error.message,true);}};
+$('clear-history').onclick=async()=>{try{saved=await api.clearHistory();renderHistory();toast('Saved history cleared. The current investigation remains open.');}catch(error){notify(error.message,true);}};
+for(const id of ['category','finding-search','show-context'])$(id).addEventListener(id==='finding-search'?'input':'change',renderFindings);
+$('evidence-search').oninput=()=>{evidenceLimit=80;renderEvidence();};$('more-evidence').onclick=()=>{evidenceLimit+=80;renderEvidence();};
+$('close-detail').onclick=()=>$('detail-dialog').close();$('close-info').onclick=()=>$('info-dialog').close();$('how-button').onclick=()=>$('info-dialog').showModal();
+$('detail-content').addEventListener('change',event=>{const step=event.target.dataset.step;if(step!==undefined)note({type:'step',step:Number(step),checked:event.target.checked});});
+document.addEventListener('click',async event=>{
+  const el=event.target.closest('button');if(!el)return;
+  if(el.dataset.view)setView(el.dataset.view);
+  if(el.dataset.finding)showFinding(el.dataset.finding);
+  if(el.dataset.event){const e=report.events.find(e=>e.eventKey===el.dataset.event);detailId=undefined;$('detail-content').innerHTML=`<h2>Original event evidence</h2>${rawEvent(e,true)}`;$('detail-dialog').showModal();}
+  if(el.dataset.saved){if(busy)return toast('Wait for collection to finish before opening another investigation.');try {setReport(await api.openInvestigation(el.dataset.saved));$('problem').value=report.problemDescription;$('hours').value=report.timeWindow.hours;setMode(report.scanMode);manual=true;checkboxes.forEach(c=>c.checked=report.diagnosticCategories.includes(c.value));updatePlan();}catch(error){notify(error.message,true);}}
+  if(el.dataset.reference)try{await api.openReference(el.dataset.reference);}catch(error){toast(error.message);}
+  if(el.id==='review-finding')note({type:'review'});
+  if(el.id==='more-detail'){detailLimit+=20;const scroll=$('detail-dialog').scrollTop;showFinding(detailId,false);$('detail-dialog').scrollTop=scroll;}
+});
+if(!api) {notify('Open Clearpath using the desktop launcher. The isolated desktop bridge is unavailable.',true);$('investigate-button').disabled=true;$('demo-button').disabled=true;}
+else {
+  api.onProgress(progress=>{if(!busy)return;$('module-progress').innerHTML=progress.moduleProgress.map(m=>`<div class="progress-row ${esc(m.status)}"><span>${esc(names[m.moduleId])}</span><span>${esc(m.status)}${m.eventCount!==undefined?` · ${m.eventCount} events`:''}${m.error?` · ${esc(m.error.message)}`:''}</span></div>`).join('');});
+  api.getSession().then(session=>{$('version').textContent=`Desktop · v${session.version}`;if(!session.liveAvailable){$('investigate-button').disabled=true;notify('Live collection requires Windows. Sample investigations remain available.');}}).catch(error=>notify(error.message,true));
+  api.loadScans().then(scans=>{saved=scans;renderHistory();}).catch(error=>notify(error.message,true));
 }
-function renderHistory() {
-  $('clear-history').disabled = !saved.length;
-  $('history-list').innerHTML = saved.length ? saved.map((r,i) => `<article class="history-card"><div><h3>${esc(r.device.name)} <span class="mode-tag">${r.mode === 'demo' ? 'SAMPLE' : 'LIVE'}</span></h3><p>${esc(date(r.collectedAt))} · ${r.findings.length} findings · ${r.hours}-hour window</p></div><button class="button secondary" data-load="${i}">Open scan ${icon('arrow')}</button></article>`).join('') : `<div class="empty-state">${icon('bookmark')}<h3>Your saved scans will appear here.</h3><p>Use the bookmark button above your findings to save a scan.<br>Saved reports stay on this device and may contain personal log details.</p></div>`;
-}
-function showInfo(kind) {
-  $('info-title').textContent = kind === 'how' ? 'Meet your troubleshooting sidekick.' : kind === 'scope' ? 'What this scan covers' : 'Scan settings';
-  $('info-content').innerHTML = kind === 'how' ? '<p>Clearpath helps turn Windows event logs into understandable leads. It groups identical repeated events and applies a small library of explanations for known providers and event IDs.</p><h3>You stay in the driver’s seat</h3><p>A scan only reads logs. Suggested checks are manual. There is no AI service, telemetry, automatic repair, or upload in this prototype.</p><h3>A useful lead, not a final diagnosis</h3><p>Findings show historical failures. They can be unrelated to your current issue or already resolved. Some events have no translation yet; the original evidence is always available.</p>' : kind === 'scope' ? `<p>${report.mode === 'demo' ? 'You are viewing sample data. ' : ''}The prototype checks five selected event-log channels. It does not scan all logs, caches, installer text logs, or crash dump contents.</p>${report.sources.map(s => `<div class="setting-row"><span>${esc(sourceNames[s.name] || s.name)}</span><strong>${s.status === 'read' ? `${s.count} events${s.capped ? ' · limit reached' : ''}` : esc(s.reason || 'Unavailable')}</strong></div>`).join('')}<h3>Collection limits</h3><p>Only Critical, Error, and Warning events within the chosen window are read, up to 250 per channel. Successful retry events are not collected. An empty result does not establish that the device is healthy.</p><p>The Security log, browser history, and cache contents are outside this prototype’s scope.</p>` : '<p>Choose your time window beside the scan button. These are the collector’s current settings.</p><div class="setting-row"><span>Collection mode</span><strong>Read-only · on this device</strong></div><div class="setting-row"><span>Event levels</span><strong>Critical, error, warning</strong></div><div class="setting-row"><span>Event-log sources</span><strong>5 selected channels</strong></div><div class="setting-row"><span>Limit per source</span><strong>250 events</strong></div><div class="setting-row"><span>External services</span><strong>None</strong></div><h3>Keeping a scan</h3><p>Scans are not automatically saved. The bookmark button saves a report in Clearpath on this device. Export lets you choose a file location in a Windows save dialog. Both can include device names and personal information from Windows logs.</p>';
-  $('info-dialog').showModal();
-}
-$('scan-button').onclick = scan;
-$('demo-button').onclick = async () => { try { setReport(await desktop.getDemo(Number($('hours').value))); $('notice').hidden = true; notify('Sample scan loaded. This is illustrative data.'); } catch(e) { notify(e.message); } };
-$('export-button').onclick = () => download();
-$('next-button').onclick = () => report.findings[0] && showFinding(report.findings[0].id);
-$('findings').onclick = e => { const card = e.target.closest('[data-finding]'); if (card) showFinding(card.dataset.finding); };
-$('findings').onkeydown = e => { if (['Enter',' '].includes(e.key) && e.target.dataset.finding) { e.preventDefault(); showFinding(e.target.dataset.finding); } };
-document.querySelectorAll('[data-category]').forEach(b => b.onclick = () => { category = b.dataset.category; document.querySelectorAll('[data-category]').forEach(t => t.classList.toggle('active',t === b)); renderFindings(); });
-document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
-$('search-toggle').onclick = () => { $('search-box').hidden = !$('search-box').hidden; if (!$('search-box').hidden) $('search').focus(); else { $('search').value=''; renderFindings(); } };
-$('search').oninput = renderFindings;
-$('close-detail').onclick = () => $('detail-dialog').close();
-$('close-info').onclick = () => $('info-dialog').close();
-['detail-dialog','info-dialog'].forEach(id => $(id).onclick = e => { if (e.target !== $(id)) return; const r = $(id).getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) $(id).close(); });
-$('how-button').onclick = () => showInfo('how'); $('settings-button').onclick = () => showInfo('settings'); $('coverage-button').onclick = () => showInfo('scope');
-$('save-button').onclick = async () => {
-  if (!report || saving || !storageAvailable) return;
-  if (saved.some(r => r.collectedAt === report.collectedAt && r.mode === report.mode)) return notify('This scan is already saved.');
-  const next = [report,...saved].slice(0,10);
-  saving = true;
-  try { await desktop.saveScans(next); saved = next; renderHistory(); notify('Scan saved on this device. Up to 10 scans are kept.'); } catch(error) { notify(`Could not save this scan. ${error.message}`); }
-  finally { saving = false; }
-};
-$('history-list').onclick = e => { const b = e.target.closest('[data-load]'); if (b) { setReport(saved[Number(b.dataset.load)]); setView('overview'); notify('Saved scan loaded. Run a new scan for current evidence.'); } };
-$('clear-history').onclick = async () => { if (saving) return; saving = true; try { await desktop.saveScans([]); saved=[]; renderHistory(); notify('Saved scans cleared from this device.'); } catch(error) { notify(error.message); } finally { saving=false; } };
-document.querySelector('.brand').onclick = e => { e.preventDefault(); setView('overview'); };
-document.addEventListener('click', async e => { const a = e.target.closest('a.doc-link'); if (!a) return; e.preventDefault(); try { await desktop.openReference(a.href); } catch(error) { notify(error.message); } });
-try {
-  if (!desktop) throw new Error('Launch Clearpath using the desktop application.');
-  setReport(await desktop.getDemo(24)); session = await desktop.getSession();
-  if (!session.liveAvailable) { $('notice').textContent = 'Live collection needs Windows. You can explore the prototype with sample data here.'; $('notice').hidden=false; }
-  try { saved = await desktop.loadScans(); renderHistory(); }
-  catch(error) { storageAvailable=false; $('save-button').disabled=true; notify(error.message); }
-} catch(e) { $('notice').textContent = `Could not load the prototype: ${e.message}`; $('notice').hidden=false; }
+renderEvidence();renderHistory();

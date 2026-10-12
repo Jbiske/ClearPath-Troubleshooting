@@ -1,0 +1,13 @@
+const fence=value=>{const text=String(value??'');const runs=text.match(/`+/g)||[];const delimiter='`'.repeat(Math.max(3,...runs.map(r=>r.length+1)));return `${delimiter}\n${text}\n${delimiter}`;};
+export function buildReport(s) {
+  const lines=[`# Clearpath investigation`,`${s.mode==='demo'?'SAMPLE DATA — illustrative, not collected from this device.':'Local read-only collection.'}`,`Problem: ${s.problemDescription || 'General device health scan'}`,`Session: ${s.id}`,`Status: ${s.status}`,`Device: ${s.device.name} — ${s.device.os}`,`Window: ${s.timeWindow.start} to ${s.timeWindow.end} (${s.timeWindow.hours} hours)`,`Collected: ${s.collectedAt}`,`Categories: ${s.diagnosticCategories.join(', ')}`,`Selection: ${s.selection.method}`,fence(JSON.stringify(s.selection.reasons,null,2))];
+  for(const [key,title] of [['evidence','Relevant evidence'],['explanations','Plausible explanations'],['unknowns','Unknowns and limitations'],['nextSteps','Targeted manual next steps']]) {
+    lines.push(`## ${title}`,...s.summary[key].map(item=>`- ${typeof item==='string'?item:item.text}`));
+  }
+  lines.push('## Collection coverage',fence(JSON.stringify(s.collectionCoverage,null,2)),'## Module progress',fence(JSON.stringify(s.moduleProgress,null,2)),'## Current configuration snapshots (not historical)',fence(JSON.stringify(s.snapshots,null,2)));
+  lines.push('## Findings');
+  for(const f of s.findings) lines.push(`### ${f.title}`,`${f.certainty}; ${f.status}; ${f.count} recorded group event(s).`,f.summary,f.meaning,`Relevance: ${f.relevance.label}. ${f.relevance.reason}`,`First: ${f.firstSeen}; latest: ${f.lastSeen}`,`Structured fields:`,fence(JSON.stringify(f.structured,null,2)),`Evidence keys: ${f.evidence.map(e=>e.eventKey).join(', ')}`,`Success evidence keys: ${f.successEventKeys.join(', ')}`,`Manual steps:`,...f.steps.map((step,i)=>`- [${s.notes.tried[f.id]?.includes(i)?'x':' '}] ${step}`),`Reviewed: ${s.notes.reviewed.includes(f.id)?'yes':'no'}`,f.link?`Reference: ${f.link}`:'');
+  lines.push('## Correlations (causation is not established)',fence(JSON.stringify(s.correlations,null,2)),'## Investigation activity',fence(JSON.stringify(s.history,null,2)),'## Prior run summaries (detailed evidence replaced on rerun)',fence(JSON.stringify(s.runs,null,2)),'## All original events and normalized fields',`Unique events: ${s.events.length}. Duplicate query results removed: ${s.duplicateEventCount || 0}. Invalid events excluded: ${s.invalidEventCount || 0}.`);
+  for(const e of s.events) lines.push(`### ${e.provider} / ${e.id} / ${e.time}`,fence(JSON.stringify(e,null,2)));
+  return lines.join('\n\n');
+}

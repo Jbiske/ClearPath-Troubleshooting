@@ -3,58 +3,51 @@
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <meta name="description" content="A local Windows troubleshooting assistant. Find relevant errors, understand the evidence, and choose your next step.">
   <title>Clearpath — Windows, explained.</title>
-  <link rel="icon" href="./favicon.svg"><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./theme.css"><script type="module" src="./app.js"></script>
+  <link rel="icon" href="./favicon.svg"><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./theme.css"><link rel="stylesheet" href="./investigation.css"><script type="module" src="./app.js"></script>
 </head>
 <body>
   <aside class="sidebar">
-    <a class="brand" href="#" aria-label="Clearpath home"><span class="brand-mark" data-icon="check"></span>clearpath<span class="brand-dot">.</span></a>
-    <div class="workspace"><span class="workspace-icon" data-icon="monitor"></span><div><strong>My workspace</strong><span>Windows diagnostics</span></div><span class="tiny-dot"></span></div>
+    <div class="brand"><span class="brand-mark" data-icon="check"></span>clearpath<span class="brand-dot">.</span></div>
+    <div class="workspace"><span class="workspace-icon" data-icon="monitor"></span><div><strong>Local workspace</strong><span>Windows investigations</span></div><span class="tiny-dot"></span></div>
     <p class="nav-label">WORKSPACE</p>
     <nav aria-label="Main navigation">
-      <button class="nav-item active" data-view="overview"><span data-icon="grid"></span>Overview</button>
-      <button class="nav-item" data-view="findings"><span data-icon="layers"></span>All findings<span id="nav-count" class="nav-count">5</span></button>
-      <button class="nav-item" data-view="history"><span data-icon="history"></span>Saved scans</button>
+      <button class="nav-item active" data-view="investigation"><span data-icon="search"></span>Investigation</button>
+      <button class="nav-item" data-view="evidence"><span data-icon="layers"></span>Evidence<span id="nav-count" class="nav-count">0</span></button>
+      <button class="nav-item" data-view="history"><span data-icon="history"></span>History</button>
     </nav>
-    <div class="sidebar-bottom">
-      <div class="local-note"><span data-icon="shield"></span><strong>Your PC. Your data.</strong><p>Diagnostics stay on this device.<br>No cloud. No automatic changes.</p><button id="how-button">How it works <span>↗</span></button></div>
-      <button class="settings-button" id="settings-button"><span data-icon="settings"></span>Scan settings</button>
-      <div class="profile"><span class="avatar">L</span><div><strong>Local workspace</strong><span>Desktop prototype · v0.3</span></div><span class="profile-dot"></span></div>
-    </div>
+    <div class="sidebar-bottom"><div class="local-note"><span data-icon="shield"></span><strong>Your PC. Your data.</strong><p>Read-only diagnostics.<br>Every next step stays manual.</p><button id="how-button">How investigations work ↗</button></div><div class="profile"><span class="avatar">C</span><div><strong>Clearpath</strong><span id="version">Desktop · v0.4</span></div></div></div>
   </aside>
   <div class="app-shell">
-    <header class="topbar"><div><span class="crumb">Workspace</span><span class="crumb-divider">/</span><strong id="page-name">Overview</strong></div><span class="private-pill"><span data-icon="lock"></span>Local & private</span></header>
-    <main id="main">
-      <section class="page-heading"><div><div class="eyebrow"><span class="status-dot"></span>WINDOWS, EXPLAINED</div><h1>Less digging. More fixing.</h1><p>A clearer picture of what’s happening on your device.</p></div><button class="button secondary" id="export-button"><span data-icon="download"></span>Export report</button></section>
-      <section id="overview-content">
-        <div class="hero">
-          <div class="hero-copy"><div class="hero-kicker"><span data-icon="spark"></span>A LITTLE CLARITY GOES A LONG WAY</div><h2>Let’s find your next step.</h2><p>Bring scattered Windows errors into one place.<br>Understand what happened, and what to try next.</p><div class="scan-controls"><button class="button primary" id="scan-button"><span data-icon="scan"></span>Scan this PC<span data-icon="arrow"></span></button><label class="time-select"><span data-icon="clock"></span><select id="hours" aria-label="Scan time window"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="72">Last 3 days</option><option value="168">Last 7 days</option></select></label></div><div class="hero-foot"><span data-icon="shield"></span>Read-only scan<span class="separator-dot">·</span>You’re in control of every fix</div></div>
-          <div class="scan-visual" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit orbit-three"></div><div class="radar-line"></div><div class="orbit-point point-one"></div><div class="orbit-point point-two"></div><div class="orbit-point point-three"></div><div class="radar-center"><span data-icon="monitor"></span><span class="radar-check" data-icon="check"></span></div><div class="floating-tag tag-top"><span class="small-green-dot"></span>Evidence, connected</div><div class="floating-tag tag-bottom"><span data-icon="spark"></span>Errors → understanding</div></div>
-        </div>
-        <div id="scan-progress" class="scan-progress" hidden><div class="progress-top"><strong id="progress-label">Reading Windows event logs…</strong><span>Working locally</span></div><div class="progress-track"><div></div></div><p>Reading recent warnings and failures. A scan can take up to 90 seconds.</p></div>
-        <div id="notice" class="notice" role="status" hidden></div>
-        <div class="scan-context"><div><span id="mode-tag" class="mode-tag">SAMPLE DATA</span><span id="scan-description">A sample scan to show you around.</span><button id="demo-button" class="text-button">Load sample scan</button></div><span id="scan-time">Just now</span></div>
-        <div class="metrics"><div class="metric"><span class="metric-icon amber" data-icon="alert"></span><div><span>Needs attention</span><strong id="attention-count">3</strong></div><span class="metric-caption">Start here</span></div><div class="metric"><span class="metric-icon blue" data-icon="search"></span><div><span>Worth checking</span><strong id="review-count">1</strong></div><span class="metric-caption">More context needed</span></div><div class="metric"><span class="metric-icon green" data-icon="layers"></span><div><span>Events reviewed</span><strong id="event-count">7</strong></div><span class="metric-caption">Repeated events grouped</span></div></div>
-      </section>
-      <div class="results-layout" id="results-layout">
-        <section class="findings-panel"><div class="section-heading"><div><h2 id="findings-heading">Your findings <span id="finding-count">5</span></h2><p>Useful leads, translated into everyday language.</p></div><button class="icon-button" id="save-button" title="Save this scan on this device" aria-label="Save this scan on this device"><span data-icon="bookmark"></span></button></div>
-          <div class="filters"><div class="filter-tabs" role="group" aria-label="Filter findings"><button class="filter active" data-category="All">All findings</button><button class="filter" data-category="Apps">Apps & installs</button><button class="filter" data-category="Windows">Windows</button><button class="filter" data-category="Devices">Devices</button></div><button class="icon-button" id="search-toggle" aria-label="Search findings" title="Search findings"><span data-icon="search"></span></button></div>
-          <label class="search-box" id="search-box" hidden><span data-icon="search"></span><input id="search" type="search" placeholder="Search app names, errors, or event IDs…" aria-label="Search app names, errors, or event IDs"></label>
-          <div id="findings" class="finding-list" aria-live="polite"></div>
-          <div class="findings-footer"><span data-icon="info"></span>Recorded errors are clues. They don’t always mean a problem is still active.</div>
+    <header class="topbar"><div><span class="crumb">Workspace</span><span class="crumb-divider">/</span><strong id="page-name">Investigation</strong></div><span class="private-pill"><span data-icon="lock"></span>Local & private</span></header>
+    <main>
+      <section class="page-heading"><div><div class="eyebrow"><span class="status-dot"></span>WINDOWS, EXPLAINED</div><h1>Start with the problem.</h1><p>Follow the evidence. Find a more useful next step.</p></div></section>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <section id="investigation-view">
+        <form id="investigation-form" class="investigation-form">
+          <div class="mode-options" role="group" aria-label="Investigation mode"><button type="button" id="targeted-mode" class="filter active" aria-pressed="true">Targeted investigation</button><button type="button" id="general-mode" class="filter" aria-pressed="false">General device health</button></div>
+          <label class="problem-label" for="problem">What problem are you investigating?</label>
+          <textarea id="problem" maxlength="2000" rows="3" placeholder="For example: Outlook crashes when I open an email, and Wi-Fi keeps disconnecting." required></textarea>
+          <p id="mode-help" class="muted">Describe the affected app or feature and what goes wrong. Keywords suggest diagnostic modules; you can change them below.</p>
+          <div class="scope-row"><label>Look back <select id="hours"><option value="1">1 hour</option><option value="24" selected>24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></label><button type="button" class="text-button" id="suggest-modules">Use suggested modules</button></div>
+          <fieldset class="module-options"><legend>Diagnostic modules</legend><label><input type="checkbox" value="applications">Applications</label><label><input type="checkbox" value="windows-update">Windows Update</label><label><input type="checkbox" value="networking">Networking</label><label><input type="checkbox" value="system">System context</label></fieldset>
+          <div id="selection-reason" class="selection-reason">Describe the problem to suggest modules, or choose them yourself.</div>
+          <div class="form-actions"><button class="button primary" type="submit" id="investigate-button"><span data-icon="scan"></span>Investigate this PC<span data-icon="arrow"></span></button><button type="button" id="demo-button" class="button secondary">Explore sample investigation</button><span class="muted">No cloud or automatic repairs.</span></div>
+        </form>
+        <section id="scan-progress" class="progress-panel" aria-live="polite" hidden><div class="section-heading"><div><h2>Collecting evidence</h2><p>Completed modules are retained if you cancel.</p></div><button id="cancel-button" class="button secondary">Cancel collection</button></div><div id="module-progress"></div></section>
+        <section id="investigation-result" hidden>
+          <div class="result-heading"><div><span id="mode-tag" class="mode-tag"></span><span id="result-status" class="result-status"></span><h2 id="result-problem"></h2><p id="result-window" class="muted"></p></div><div class="result-actions"><button id="rerun-button" class="button secondary">Rerun</button><button id="save-button" class="button secondary">Save investigation</button><button id="export-button" class="button secondary">Export evidence</button></div></div>
+          <div id="metrics" class="metrics"></div>
+          <div class="results-layout"><div><section id="summary" class="summary-panel"></section><section class="findings-panel"><div class="section-heading"><div><h2>Evidence to investigate</h2><p>Relevance is a lead, not a diagnosis.</p></div></div><div class="finding-filters"><select id="category" aria-label="Filter category"><option value="all">All categories</option><option value="applications">Applications</option><option value="windows-update">Windows Update</option><option value="networking">Networking</option><option value="system">System</option></select><input id="finding-search" type="search" aria-label="Search findings" placeholder="Search component, source, event ID…"><label><input id="show-context" type="checkbox">Show background context</label></div><div id="findings" class="finding-list"></div><div class="findings-footer">Past failures may have recovered. Open the finding to compare original evidence.</div></section></div><aside class="right-column"><section class="coverage-panel"><h2>Collection coverage</h2><p class="panel-intro">Missing sources and limits affect what we can conclude.</p><div id="sources"></div></section><section class="coverage-panel"><h2>Configuration snapshots</h2><p class="panel-intro">Current configuration, not a record of past conditions.</p><div id="snapshots"></div></section><section class="coverage-panel"><h2>Investigation activity</h2><div id="activity"></div></section></aside></div>
         </section>
-        <aside class="right-column"><section class="coverage-panel"><div class="section-heading compact"><h2>Under the hood</h2><span class="coverage-icon" data-icon="layers"></span></div><p class="panel-intro">A few places we look for answers.</p><div id="sources" class="sources"></div><div class="coverage-foot"><span id="coverage-summary">5 sources checked</span><button id="coverage-button" class="text-button">View scope <span>↗</span></button></div></section>
-          <section class="next-panel"><span class="next-icon" data-icon="spark"></span><p class="eyebrow">A GOOD PLACE TO START</p><h3 id="next-title">Recognize something?</h3><p id="next-copy">Open a finding that matches what you experienced. We’ll walk through the evidence and a few things to try.</p><button id="next-button" class="text-button">Explore the first finding <span data-icon="arrow"></span></button></section>
-          <div class="manual-note"><span data-icon="hand"></span><p>Suggestions, not surprises.<br><strong>Nothing changes without you.</strong></p></div>
-        </aside>
-      </div>
-      <section id="history-content" hidden><div class="section-heading"><div><h2>Saved on this device</h2><p>Scans you chose to keep in Clearpath.</p></div><button id="clear-history" class="button secondary">Clear saved scans</button></div><div id="history-list"></div></section>
-      <footer class="page-footer"><span>clearpath<span class="brand-dot">.</span></span><p>A little less mystery. A little more direction.</p><span>LOCAL PROTOTYPE</span></footer>
+      </section>
+      <section id="evidence-view" hidden><div class="section-heading"><div><h2>Original event evidence</h2><p>Failures, successes, and context retained from the selected sources.</p></div></div><input id="evidence-search" type="search" aria-label="Search original evidence" placeholder="Search provider, message, component, or event ID…"><div id="evidence-list"></div><button id="more-evidence" class="button secondary" hidden>Load more evidence</button></section>
+      <section id="history-view" hidden><div class="section-heading"><div><h2>Saved investigations</h2><p>The latest evidence, manual notes, and activity you chose to keep on this device.</p></div><button id="clear-history" class="button secondary">Clear saved history</button></div><div id="history-list"></div></section>
+      <footer class="page-footer"><span>clearpath<span class="brand-dot">.</span></span><p>A little less mystery. A little more direction.</p><span>READ-ONLY · LOCAL</span></footer>
     </main>
   </div>
-  <dialog id="detail-dialog" class="detail-dialog"><div class="drawer-top"><span class="eyebrow">FINDING DETAILS</span><button id="close-detail" class="icon-button" aria-label="Close finding details"><span data-icon="close"></span></button></div><div id="detail-content"></div></dialog>
-  <dialog id="info-dialog" class="info-dialog"><div class="drawer-top"><h2 id="info-title">Scan settings</h2><button id="close-info" class="icon-button" aria-label="Close dialog"><span data-icon="close"></span></button></div><div id="info-content"></div></dialog>
+  <dialog id="detail-dialog" class="detail-dialog"><div class="drawer-top"><span class="eyebrow">INVESTIGATION DETAILS</span><button id="close-detail" class="icon-button" aria-label="Close details"><span data-icon="close"></span></button></div><div id="detail-content"></div></dialog>
+  <dialog id="info-dialog" class="info-dialog"><div class="drawer-top"><h2>How investigations work</h2><button id="close-info" class="icon-button" aria-label="Close help"><span data-icon="close"></span></button></div><p>Your description selects modules through deterministic keywords. Collection reads a fixed set of Windows logs and local network configuration, then groups structured symptoms and looks for related events.</p><p>A recorded failure does not prove the issue is still active. A matching later success shows a successful attempt, not a healthy device. Timing links do not establish a cause.</p><p>Collection is limited to the chosen time window and capped per source. Some logs may be unavailable. Installer files, CBS/DISM logs, browser caches, crash dumps, and arbitrary app logs are not collected yet.</p><p>Saving is explicit. Notes and reruns are stored with the investigation. Reruns retain activity and compact prior-run counts, while replacing the detailed evidence with the latest run. Exports and saved files can contain usernames, paths, network names, or other sensitive event data.</p></dialog>
   <div class="toast" id="toast" role="status" hidden></div>
 </body>
 </html>
