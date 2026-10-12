@@ -1,0 +1,31 @@
+{
+  "name": "clearpath-windows-diagnostics",
+  "version": "0.3.0",
+  "description": "A local Windows troubleshooting assistant",
+  "author": "Clearpath",
+  "main": "desktop/main.mjs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "build": "node scripts/build-desktop.mjs"
+  },
+  "build": {
+    "appId": "local.clearpath.diagnostics",
+    "productName": "Clearpath",
+    "directories": { "output": "release-desktop" },
+    "files": ["desktop/**", "lib/**", "public/**", "package.json"],
+    "extraResources": [{ "from": "scripts/collect.ps1", "to": "collect.ps1" }],
+    "win": { "icon": "assets/clearpath.ico", "signExecutable": false, "requestedExecutionLevel": "asInvoker" },
+    "portable": { "artifactName": "Clearpath-${version}-Portable.exe" },
+    "nsis": { "artifactName": "Clearpath-${version}-Setup.exe", "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "createStartMenuShortcut": true, "deleteAppDataOnUninstall": false }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "electron": "44.7.0",
+    "electron-builder": "26.15.3"
+  }
+}
