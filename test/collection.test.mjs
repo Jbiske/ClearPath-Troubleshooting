@@ -41,3 +41,21 @@ test('sessions retain description, absolute time window, selected categories, pr
   const previous=demo(request);const f=previous.findings[0];recordAction(previous,{type:'review',findingId:f.id});recordAction(previous,{type:'step',findingId:f.id,step:0,checked:true});
   const next=createInvestigation(request,previous,'2026-10-11T14:00:00Z');assert.equal(next.id,previous.id);assert.equal(next.problemDescription,request.problemDescription);assert.equal(next.timeWindow.start,'2026-10-10T14:00:00.000Z');assert.equal(next.runs.length,1);assert.ok(next.history.some(h=>h.kind==='review'));assert.ok(next.notes.reviewed.includes(f.id));assert.throws(()=>recordAction(previous,{type:'step',findingId:f.id,step:999,checked:true}));
 });
+
+test('sample reruns retain sample evidence and compare without becoming device collections',()=>{
+  const previous=demo(request);
+  const next=demo({...request,sessionId:previous.id},previous);
+  assert.equal(next.mode,'demo');
+  assert.equal(next.id,previous.id);
+  assert.equal(next.runs.length,1);
+  assert.equal(next.runs[0].mode,'demo');
+  assert.deepEqual(next.runs[0].events,previous.events);
+  assert.equal(next.comparison.available,true);
+});
+
+test('historical sample incident collection respects both absolute bounds',()=>{
+  const incidentTime=new Date(Date.now()-3*3600000).toISOString();
+  const sample=demo({...request,incidentTime,incidentWindowMinutes:30});
+  assert.equal(sample.mode,'demo');
+  assert.equal(sample.events.length,0);
+});

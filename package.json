@@ -1,25 +1,26 @@
 {
   "name": "clearpath-windows-diagnostics",
-  "version": "0.4.0",
+  "version": "0.5.1",
   "description": "A local Windows troubleshooting assistant",
-  "author": "Clearpath",
+  "author": "EventTrail",
   "main": "desktop/main.mjs",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "electron .",
     "test": "node --test",
+    "test:ui": "node scripts/run-ui-smoke.mjs",
     "build": "node scripts/build-desktop.mjs"
   },
   "build": {
     "appId": "local.clearpath.diagnostics",
-    "productName": "Clearpath",
+    "productName": "EventTrail",
     "directories": { "output": "release-desktop" },
     "files": ["desktop/**", "lib/**", "public/**", "package.json"],
     "extraResources": [{ "from": "scripts/collectors", "to": "collectors", "filter": ["*.ps1"] }],
     "win": { "icon": "assets/clearpath.ico", "signExecutable": false, "requestedExecutionLevel": "asInvoker" },
-    "portable": { "artifactName": "Clearpath-${version}-Portable.exe" },
-    "nsis": { "artifactName": "Clearpath-${version}-Setup.exe", "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "createStartMenuShortcut": true, "deleteAppDataOnUninstall": false }
+    "portable": { "artifactName": "EventTrail-${version}-Portable.exe" },
+    "nsis": { "artifactName": "EventTrail-${version}-Setup.exe", "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "createStartMenuShortcut": true, "deleteAppDataOnUninstall": false }
   },
   "engines": {
     "node": ">=20"

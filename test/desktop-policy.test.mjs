@@ -22,6 +22,7 @@ test('saved reports have bounded, recognizable structure', () => {
 test('exports use bounded text and a safe suggested filename', () => {
   const report = {name:'clearpath-live-2026-10-11.md',text:'Evidence'};
   assert.equal(validateExport(report),report);
+  assert.equal(validateExport({name:'eventtrail-live-2026-10-20.md',text:'Sharing summary'}).name,'eventtrail-live-2026-10-20.md');
   assert.throws(() => validateExport({name:'../../startup.cmd',text:'command'}));
   assert.throws(() => validateExport({name:report.name,text:{}}));
 });

@@ -16,16 +16,17 @@ let storageQueue = Promise.resolve();
 const sessions = new Map();
 let savedSessions = [];
 let historyLoaded = false;
+// Retain the original data directory and app identity so existing investigations stay available.
 app.setName('Clearpath');
 app.setAppUserModelId('local.clearpath.diagnostics');
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
-  app.whenReady().then(start).catch(error => { dialog.showErrorBox('Clearpath could not start',error.message); app.quit(); });
+  app.whenReady().then(start).catch(error => { dialog.showErrorBox('EventTrail could not start',error.message); app.quit(); });
 }
 function handle(channel, callback) {
   ipcMain.handle(`clearpath:${channel}`, async (event,...args) => {
-    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== entryUrl) throw new Error('This operation is only available inside Clearpath.');
+    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== entryUrl) throw new Error('This operation is only available inside EventTrail.');
     try { return await callback(...args); } catch(error) { throw new Error(error.message || 'The operation could not be completed.'); }
   });
 }
@@ -54,7 +55,13 @@ async function start() {
   const remember=session=>{sessions.set(session.id,session);if(sessions.size>20)sessions.delete(sessions.keys().next().value);return session;};
   handle('session', () => ({liveAvailable:process.platform === 'win32',version:app.getVersion()}));
   handle('plan', request => selectModules(request));
-  handle('demo', request => remember(demo(validateRequest(request))));
+  handle('demo', input => {
+    const request=validateRequest(input);
+    if (scanController) throw new Error('A scan is already running.');
+    const previous=request.sessionId ? sessions.get(request.sessionId) : undefined;
+    if (request.sessionId && (!previous || previous.mode!=='demo')) throw new Error('Open the sample investigation before checking it again.');
+    return remember(demo(request,previous));
+  });
   handle('investigate', async input => {
     const request=validateRequest(input);
     if (scanController) throw new Error('A scan is already running.');
@@ -78,7 +85,11 @@ async function start() {
     catch { throw new Error('The report could not be written to this location. Try another folder.'); }
   });
   handle('reference', async url => { if (!allowedReference(url)) throw new Error('Only Microsoft troubleshooting references can be opened.'); await shell.openExternal(url); });
-  win = new BrowserWindow({width:1400,height:980,minWidth:840,minHeight:640,title:'Clearpath',backgroundColor:'#111018',show:false,autoHideMenuBar:true,icon:path.join(root,'public','app-icon.png'),webPreferences:{preload:path.join(root,'desktop','preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
+  win = new BrowserWindow({width:1400,height:980,minWidth:840,minHeight:640,title:'EventTrail',backgroundColor:'#121018',show:false,autoHideMenuBar:true,icon:path.join(root,'public','app-icon.png'),webPreferences:{preload:path.join(root,'desktop','preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
+  win.webContents.on('will-prevent-unload', event => {
+    const choice=dialog.showMessageBoxSync(win,{type:'question',title:'Unsaved investigation',message:'Keep this investigation open?',detail:'The latest evidence or notes have not been saved. Keep editing to save them on this PC.',buttons:['Keep editing','Discard and close'],defaultId:0,cancelId:0,noLink:true});
+    if (choice===1) event.preventDefault();
+  });
   win.webContents.session.setPermissionRequestHandler((_webContents,_permission,callback) => callback(false));
   win.webContents.session.setPermissionCheckHandler(() => false);
   win.webContents.setWindowOpenHandler(() => ({action:'deny'}));
@@ -87,11 +98,11 @@ async function start() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {label:'File',submenu:[{role:'quit'}]},
     {label:'View',submenu:[{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'},{type:'separator'},{role:'togglefullscreen'},...(!app.isPackaged ? [{role:'toggleDevTools'}] : [])]},
-    {label:'Help',submenu:[{label:'About Clearpath',click:() => dialog.showMessageBox(win,{type:'info',title:'About Clearpath',message:`Clearpath ${app.getVersion()}`,detail:'Local Windows troubleshooting. Read-only diagnostics, plain-English findings, and manual next steps.'})}]}
+    {label:'Help',submenu:[{label:'About EventTrail',click:() => dialog.showMessageBox(win,{type:'info',title:'About EventTrail',message:`EventTrail ${app.getVersion()}`,detail:'Local Windows troubleshooting. Follow event timelines, compare investigations, and choose your next check.'})}]}
   ]));
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => { win = undefined; scanController?.abort(); });
   await win.loadFile(entry);
 }
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => scanController?.abort());
+app.on('will-quit', () => scanController?.abort());

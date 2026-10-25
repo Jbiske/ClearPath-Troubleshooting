@@ -1,24 +1,26 @@
-# Clearpath Desktop · 0.4
+# EventTrail Desktop · 0.5
 
-A local Windows troubleshooting assistant with a dark purple desktop interface. Start with the problem, collect relevant evidence, compare failed and successful attempts, and choose a manual next step.
+A local Windows troubleshooting assistant with a simpler dark purple interface. Run a general check or describe a specific problem, follow the event timeline, choose a manual next check, and compare another collection with the preserved evidence.
 
 ## Run it
 
-- `release-desktop/Clearpath-0.4.0-Portable.exe`: Windows x64 executable; no installation required.
-- `release-desktop/Clearpath-0.4.0-Setup.exe`: per-user installer with shortcuts.
-- `Start-Clearpath.cmd`: opens the unpacked desktop build when available, otherwise the development app.
+- `release-desktop/EventTrail-0.5.1-Portable.exe`: Windows x64 executable; no installation required.
+- `release-desktop/EventTrail-0.5.1-Setup.exe`: per-user installer with shortcuts.
+- `Start-EventTrail.cmd`: opens the unpacked desktop build when available, otherwise the development app. The earlier `Start-Clearpath.cmd` forwards to it.
 
 Packaged builds include the runtime and collectors. They need no browser, Node installation, server, account, or AI API key. Executables are unsigned. Windows PowerShell 5.1 and permission to read the selected sources are required for live collection; the app does not elevate or bypass execution policy.
 
 ## Investigation workflow
 
-1. Describe the problem, such as “Outlook crashes when opening email” or “Windows updates fail after Wi-Fi disconnects.”
-2. Choose a lookback window: 1 hour, 24 hours, 3 days, or 7 days. Keyword matching suggests modules and explains the selection; checkboxes override it. With no category match, three core modules are offered as exploratory collection, not as a diagnosis.
-3. Click **Investigate this PC**. Each module reports its actual state. **Cancel collection** stops the active PowerShell process and further modules; evidence from completed modules remains available. Closing the app cancels collection too.
-4. Review relevant evidence, plausible explanations, unknowns, and targeted next steps. Open findings to see structured symptom fields, related events, manual checklists, and original evidence. Background context is hidden by default; enable it or open **Evidence** to inspect all retained events, including successes.
-5. Mark findings reviewed or steps tried, then **Save investigation** to keep the latest evidence and notes. **History** opens saved sessions. **Rerun** keeps the session ID, activity, and compact prior-run summaries, with a new window and replacement detailed evidence. Export before rerunning if you need the previous raw events.
+1. **General check** is selected when the app opens. Click **Scan this PC** to check all four sources over the last 24 hours without entering a description. Choose a different lookback if needed. **Collection options** contains optional source overrides.
+2. For a focused investigation, choose the visible **Specific problem** card, describe the issue, and optionally select a local problem time. Specific-time collection covers 30 minutes either side, ending no later than collection start. Keyword matching suggests sources and explains why; an unmatched description selects three exploratory sources without asserting a diagnosis. Switching back to General check restores all sources and ignores the specific description and incident time.
+3. Click **Scan this PC** or **Investigate problem**. Real source progress appears. **Cancel** stops the active PowerShell process and further modules; evidence from completed modules remains available. Closing the app cancels collection too.
+4. Results lead with one next check and up to three supporting findings. **Findings** shows concise grouped issues; **Timeline** orders failures and successes around the reported problem time. Background events are optional. Readable symptom fields precede expandable original evidence, XML, and configuration details. Limited coverage stays visible above the collapsed **Collection details**.
+5. Mark findings reviewed or steps tried, then **Save** to retain evidence and notes. The save indicator tracks changes; replacing unsaved work offers save, continue without saving, or keep editing. Closing with unsaved work offers keep editing or discard and close. **Saved** opens previous investigations.
+6. **Check again** collects a fresh lookback ending now, retains up to three complete independent earlier runs, and opens **Changes**. Comparisons distinguish new, recurring, and not-observed finding groups, including shared historical event counts and differences in source coverage/window duration. Not observed never means fixed. A historical incident is intentionally not reused for the fresh check. Sample investigations rerun with sample evidence only.
+7. **Share / export** opens a preview. The sharing summary omits raw logs and offers default redaction for device/user names, paths, IPs, and network names. Review the best-effort preview. **Full evidence report** is explicitly unredacted and includes current and retained earlier evidence. Both use the native Save As dialog.
 
-**General device health** remains available as an optional scan of all four modules. No findings does not certify device health. **Explore sample investigation** explicitly loads illustrative data; startup does not simulate a scan.
+General check and Specific problem are always visible at the top of the form. New investigation resets to the default general check. No findings does not certify device health. **Try a sample** explicitly loads illustrative data; startup does not simulate a scan.
 
 ## Collectors and analysis
 
@@ -42,16 +44,17 @@ Time correlation links matching crash/report events or components within five mi
 ## Session model and architecture
 
 - `lib/modules.mjs`: collector descriptors, deterministic selection, request validation.
-- `lib/investigation.mjs`: schema-v2 sessions, notes, history, compact previous-run records.
+- `lib/investigation.mjs`: schema-v2 sessions, incident windows, notes, history, bounded nonrecursive detailed earlier runs.
+- `lib/comparison.mjs`: finding comparisons, overlapping-event counts, source/window qualifications.
 - `scripts/collectors/`: independently runnable modules and shared event/snapshot capture helpers.
 - `lib/collector-runner.mjs` and `lib/collect-investigation.mjs`: bounded PowerShell execution, cancellation, module progress, partial results, source errors.
 - `lib/normalize.mjs`, `lib/correlate.mjs`, `lib/analysis.mjs`, `lib/explanations.mjs`: structured symptoms, deduplication, recovery, correlation, conservative summaries.
 - `desktop/`: Electron main process and narrow preload bridge. The renderer has no Node or filesystem access; context isolation, sandboxing, CSP, permission denial, navigation restrictions, sender validation, and HTTPS Microsoft-reference allowlisting remain enabled.
-- `public/`: local UI and complete Markdown report generation.
+- `public/`: simplified local UI, event timelines, run comparison, readable evidence drawers, previewed sharing summaries and complete Markdown reports.
 
 Sessions store problem description, absolute window, categories and selection reasons, device metadata, coverage, module progress, events, current snapshots, findings, correlations, summary, manual notes, activity, and prior-run counts. Main-process session records are authoritative; the UI cannot submit arbitrary reports for persistence.
 
-Saving writes atomically to `%APPDATA%/Clearpath/investigations.json`, limited to ten sessions and 24 MB total. Legacy desktop `saved-scans.json` reports are imported in memory with explicit missing-success/XML limitations; the original file remains unchanged. Browser prototype storage is not imported. Notes are saved only when you click Save again. Clearing saved history removes the new saved sessions, while the current session remains in memory. Exports use a native Save As dialog and include all retained events, raw XML/messages/properties, snapshots, source errors, correlations, limitations, notes, and history. No cloud upload, AI service, or telemetry is used. Saved/exported evidence may contain personal data, paths, IP addresses, or network names; review it before sharing.
+Saving writes atomically to `%APPDATA%/Clearpath/investigations.json`, limited to ten sessions and 24 MB total. The original app identity and data directory are retained for compatibility with Clearpath. Legacy desktop `saved-scans.json` reports are imported in memory with explicit missing-success/XML limitations; the original file remains unchanged. Existing compact prior-run records stay identifiable as summary-only. Browser prototype storage is not imported. Notes are saved only when you click Save again. Clearing saved history requires confirmation; the current session remains in memory and becomes unsaved. Full exports include all retained events, raw XML/messages/properties, snapshots, source errors, correlations, limitations, notes, history, and detailed earlier runs. Sharing summaries intentionally omit this raw detail and provide reviewable redaction controls. No cloud upload, AI service, or telemetry is used.
 
 ## Limits
 
@@ -61,7 +64,7 @@ Saving writes atomically to `%APPDATA%/Clearpath/investigations.json`, limited t
 - Provider schemas differ by Windows version, localization, and installer. Known mappings are deliberately limited. Unknown warnings/errors keep evidence and have no specific translation. Malformed IDs/timestamps are excluded from analysis with counts. Correlations cap at 100 links.
 - Events are historical. No later success collected can mean missing coverage rather than an active fault. App/service/DNS recovery is not collected. Snapshots describe configuration at collection time, not the historical event time. WER reports may accompany the same crash; normal disconnects and noisy DCOM warnings are context, not additional confirmed faults.
 - Keyword selection supports common English terms and manual overrides; it does not understand every description or prove relevance. Suggested steps require technician judgment. No automatic repair or AI-generated script execution is implemented.
-- Activity retains the latest 200 entries and five prior-run summaries. Detailed evidence from the previous run is replaced; this is not an audit archive or forensic acquisition tool.
+- Activity retains the latest 200 entries and three complete earlier runs. Older evidence ages out; this is not an audit archive or forensic acquisition tool. Saving can fail at the total 24 MB limit; the current evidence remains in memory and can be exported.
 
 ## Develop and validate
 
@@ -69,6 +72,7 @@ Saving writes atomically to `%APPDATA%/Clearpath/investigations.json`, limited t
 npm ci
 npm start
 npm test
+npm run test:ui
 npm run build
 ```
 

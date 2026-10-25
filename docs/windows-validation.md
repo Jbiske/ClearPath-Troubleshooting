@@ -1,4 +1,22 @@
-# Windows validation · Clearpath 0.4
+# Windows validation · EventTrail 0.5
+
+## EventTrail 0.5 checks
+
+Version 0.5.1 makes **General check** the visible default with **Scan this PC**, and shows **Specific problem** beside it. Verify that a fresh scan needs no description and includes all four sources. Switching from a specific incident back to General check must drop the hidden description, incident timestamp, and earlier custom source selection. New investigation resets to general mode and 24 hours. The primary scan action should fit without scrolling at the minimum 840×640 window size. The isolated UI suite now covers these paths in addition to the earlier workflow.
+
+Validation on October 21, 2026: all 62 unit tests and 36 isolated UI checks passed. Default general submission, mode switching with stale specific filters, preserved specific drafts, and primary scan-button visibility at 840×640 were verified. Portable and NSIS 0.5.1 builds completed; packaged HTML, renderer code, and CSS matched the final workspace.
+
+The simplified UI keeps collection options and technical detail collapsed. Validate Findings, Timeline, and Changes separately. A historical problem time must query its absolute ±30-minute window; **Check again** must collect a new rolling window ending now. Detailed earlier evidence, collection errors, and notes must remain accessible for the three retained runs.
+
+Use `npm run test:ui` for isolated sample-only desktop checks and screenshots under `artifacts/ui`. It uses the production renderer/preload with test IPC handlers, an isolated profile, and in-memory history. It never runs real collectors or writes to the user's saved investigations. This does not validate native Save As dialogs or every policy/provider environment.
+
+Manually verify the native unsaved-close choice on an authorized device: **Keep editing** keeps the window and any active collection; **Discard and close** closes it and cancels collection. In-app replacement offers **Save & continue**, **Continue without saving**, and **Keep editing**. Failed saves must leave the current investigation unsaved and open.
+
+Sharing opens a preview first. Summary redaction choices must update that preview; full evidence must clearly say it is unredacted. Export must write exactly the reviewed text.
+
+Validation on October 20, 2026: all 62 unit tests and 27 isolated renderer lifecycle checks passed. Screenshot review covered the start screen, readable evidence drawer, sharing preview, run comparison, event timeline, and 1400/1000/840-pixel window widths with no horizontal overflow. The renderer test deliberately simulates a failed save and confirms unsaved evidence remains open; it checks incident-time requests and rejects future times without collection. Windows x64 portable and NSIS builds completed, and the packaged renderer/backend sources matched the final workspace. The UI tests use fixture data and stubbed storage/export handlers; the native close prompt and Save As dialog remain manual checks.
+
+## Earlier 0.4 validation and compatibility checklist
 
 Use a Windows x64 test device with Windows PowerShell 5.1. Compare existing records rather than deliberately crashing software, disabling networks, uninstalling updates, changing permissions, or weakening execution policy. Controlled installation/update reproduction should be done separately in an authorized disposable lab.
 

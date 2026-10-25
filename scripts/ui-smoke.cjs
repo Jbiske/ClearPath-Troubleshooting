@@ -1,0 +1,217 @@
+// Renderer lifecycle checks with in-memory fixtures. This never imports desktop/main.mjs,
+// reads Windows logs, opens export dialogs, or touches the user's saved investigations.
+const {app, BrowserWindow, ipcMain} = require('electron');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+const root = path.resolve(__dirname, '..');
+const output = path.join(root, 'artifacts', 'ui');
+const userData = process.argv[2];
+if (!userData) throw new Error('Run this harness with npm run test:ui.');
+app.setName('EventTrail UI smoke checks');
+app.setPath('userData', path.resolve(userData));
+const sessions = new Map(), checks = [], rendererErrors = [], investigationRequests = [];
+let saved = [], exportedReports = [], win, failNextSave = false;
+
+async function start() {
+  await fs.mkdir(output, {recursive:true});
+  const {demo} = await import(pathToFileURL(path.join(root, 'lib/demo.mjs')).href);
+  const {selectModules} = await import(pathToFileURL(path.join(root, 'lib/modules.mjs')).href);
+  const {recordAction} = await import(pathToFileURL(path.join(root, 'lib/investigation.mjs')).href);
+  const handle = (name, fn) => ipcMain.handle(`clearpath:${name}`, (_event, ...args) => fn(...args));
+  handle('session', () => ({liveAvailable:true, version:require(path.join(root, 'package.json')).version}));
+  handle('plan', selectModules);
+  handle('demo', request => {
+    const result = demo(request, request.sessionId ? sessions.get(request.sessionId) : undefined);
+    sessions.set(result.id, result);
+    return result;
+  });
+  handle('investigate', request => {
+    investigationRequests.push(structuredClone(request));
+    throw new Error('Live collection is unavailable in UI smoke checks.');
+  });
+  handle('cancel', () => ({accepted:false}));
+  handle('load-scans', () => saved);
+  handle('save-investigation', async id => {
+    await new Promise(resolve => setTimeout(resolve, 60));
+    if (failNextSave) { failNextSave = false; throw new Error('Simulated save failure.'); }
+    const result = sessions.get(id);
+    if (!result) throw new Error('Fixture investigation not found.');
+    saved = [structuredClone(result), ...saved.filter(session => session.id !== id)];
+    return saved;
+  });
+  handle('open-investigation', id => {
+    const result = structuredClone(saved.find(session => session.id === id));
+    sessions.set(result.id, result);
+    return result;
+  });
+  handle('clear-history', () => (saved = []));
+  handle('note', async action => {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    return recordAction(sessions.get(action.sessionId), action);
+  });
+  handle('export', payload => { exportedReports.push(payload); return {saved:true}; });
+  handle('reference', () => undefined);
+  win = new BrowserWindow({
+    width:1400, height:980, show:false, backgroundColor:'#121018',
+    webPreferences:{preload:path.join(root, 'desktop', 'preload.cjs'), sandbox:true, contextIsolation:true, nodeIntegration:false, backgroundThrottling:false},
+  });
+  win.webContents.on('console-message', (_event, ...args) => {
+    const details = args[0];
+    if (details && typeof details === 'object') {
+      if (details.level === 'error') rendererErrors.push(details.message);
+    } else if (args[0] >= 2) rendererErrors.push(String(args[1]));
+  });
+  win.webContents.on('render-process-gone', (_event, details) => rendererErrors.push(JSON.stringify(details)));
+  await win.loadFile(path.join(root, 'public', 'index.html'));
+  const run = expression => win.webContents.executeJavaScript(expression, true);
+  const settle = () => new Promise(resolve => setTimeout(resolve, 150));
+  const click = async selector => {
+    await run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    await settle();
+  };
+  const check = async (name, expression) => {
+    const passed = Boolean(await run(expression));
+    checks.push({name, passed});
+    if (!passed) throw new Error(`Failed: ${name}`);
+  };
+  const capture = async name => {
+    // Toasts are transient and should not obscure review screenshots.
+    await run(`document.getElementById('toast').hidden = true`);
+    await run(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    await settle();
+    await fs.writeFile(path.join(output, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+  };
+  const scrollToTabs = () => run(`window.scrollTo({top:document.querySelector('.result-tabs').getBoundingClientRect().top + scrollY - 15,behavior:'instant'})`);
+  const layout = () => run(`({width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth})`);
+  await settle();
+  await check('General check is selected and visible outside advanced options', `document.getElementById('general-mode').getAttribute('aria-pressed')==='true' && !document.getElementById('general-mode').closest('details') && !document.getElementById('targeted-mode').closest('details') && document.getElementById('general-mode').getClientRects().length>0 && document.getElementById('targeted-mode').getClientRects().length>0`);
+  await check('general scan needs no description or incident time', `document.getElementById('problem-fields').hidden && document.getElementById('problem').disabled && !document.getElementById('problem').required && !document.getElementById('incident-time').required && document.getElementById('investigate-label').textContent==='Scan this PC' && document.querySelectorAll('.module-options input:checked').length===4`);
+  await capture('01-start');
+  console.log('Checking one-button general scan against a rejecting fixture (the following IPC error is expected).');
+  await click('#investigate-button');
+  const generalRequest=investigationRequests[0];
+  const generalReady=investigationRequests.length===1 && generalRequest.mode==='general' && generalRequest.problemDescription==='' && generalRequest.hours===24 && !generalRequest.incidentTime && !generalRequest.categories && selectModules(generalRequest).categories.length===4;
+  checks.push({name:'one button submits a general scan of all four sources',passed:generalReady});
+  if (!generalReady) throw new Error('The default scan required description or did not select every source.');
+  await click('#demo-button');
+  await check('sample starts unsaved', `document.getElementById('save-status').textContent.includes('Not saved') && !document.getElementById('investigation-result').hidden`);
+  await capture('02-findings');
+  await click('#new-button');
+  await check('replacing dirty evidence asks to save', `document.getElementById('confirm-dialog').open`);
+  await click('#confirm-cancel');
+  await check('Keep editing retains current evidence', `!document.getElementById('confirm-dialog').open && !document.getElementById('investigation-result').hidden`);
+  console.log('Checking a simulated save failure (the following IPC error is expected).');
+  failNextSave = true;
+  await click('#new-button'); await click('#confirm-save');
+  await check('failed save preserves evidence and unsaved status', `!document.getElementById('investigation-result').hidden && document.getElementById('save-status').textContent.includes('Not saved') && document.getElementById('notice').textContent.includes('Simulated save failure')`);
+  await click('#new-button'); await click('#confirm-save');
+  await check('Save and continue opens a new investigation', `!document.getElementById('investigation-form').hidden && document.getElementById('investigation-result').hidden`);
+  if (saved.length !== 1) throw new Error('Expected exactly one saved fixture.');
+  await click('[data-view=history]'); await click('[data-saved]');
+  await check('saved evidence reopens without unsaved changes', `document.getElementById('save-button').disabled && document.getElementById('save-status').textContent.startsWith('Saved')`);
+  await click('.finding-card[data-finding]');
+  await check('readable fields are shown with raw evidence collapsed', `document.querySelectorAll('#detail-content .detail-fields dt').length > 2 && [...document.querySelectorAll('#detail-content details')].every(detail=>!detail.open)`);
+  await capture('03-evidence-details');
+  await run(`document.querySelector('#detail-content [data-step="0"]').click()`);
+  await check('pending note prevents rerun', `document.getElementById('rerun-button').disabled`);
+  await settle();
+  await check('updated note marks evidence unsaved', `document.querySelector('#detail-content [data-step="0"]').checked && document.getElementById('save-status').textContent.includes('Not saved')`);
+  await click('#close-detail'); await click('#new-button'); await click('#confirm-save');
+  await click('[data-view=history]'); await click('[data-saved]'); await click('.finding-card[data-finding]');
+  await check('saved manual note survives reopening', `document.querySelector('#detail-content [data-step="0"]').checked`);
+  await click('#close-detail'); await click('#export-button');
+  await check('sharing summary omits raw XML and private DNS identity', `!document.getElementById('share-preview').textContent.includes('Sample XML') && !document.getElementById('share-preview').textContent.includes('sample.example')`);
+  await click('#redact-usernames');
+  await check('redaction selection updates the sharing preview', `document.getElementById('share-preview').textContent.includes('sample.example')`);
+  await click('#redact-usernames');
+  await run(`document.getElementById('export-format').value='full';document.getElementById('export-format').dispatchEvent(new Event('change',{bubbles:true}))`);
+  await check('full export shows raw evidence and identifies unredacted content', `document.getElementById('share-options').hidden && document.getElementById('share-preview').textContent.includes('Sample XML') && document.getElementById('share-help').textContent.includes('unredacted')`);
+  await run(`document.getElementById('export-format').value='summary';document.getElementById('export-format').dispatchEvent(new Event('change',{bubbles:true}))`);
+  await capture('04-sharing-preview');
+  const expectedExport = await run(`document.getElementById('share-preview').textContent`);
+  await click('#confirm-export');
+  if (exportedReports.length !== 1 || exportedReports[0].text !== expectedExport) throw new Error('The exported report did not exactly match its preview.');
+  checks.push({name:'export saves exactly the reviewed preview', passed:true});
+  await click('#rerun-button');
+  await check('rerun opens Changes and retains the earlier run', `document.getElementById('tab-changes').getAttribute('aria-selected')==='true' && document.querySelectorAll('[data-run]').length===1`);
+  await check('Changes shows comparison without the next-check panel', `document.getElementById('summary').hidden && !document.getElementById('result-changes').hidden`);
+  await scrollToTabs(); await capture('05-run-comparison');
+  await run(`document.querySelector('.prior-runs').open=true`); await click('[data-run]');
+  await check('previous run contains its original events', `document.getElementById('detail-content').textContent.includes('PREVIOUS RUN') && document.getElementById('detail-content').textContent.includes('All original events')`);
+  await click('#close-detail'); await click('[data-result-tab=timeline]');
+  await check('Timeline shows events without the next-check panel', `document.getElementById('summary').hidden && !document.getElementById('result-timeline').hidden`);
+  await scrollToTabs(); await capture('06-timeline');
+  await check('timeline shows exact event times', `document.querySelectorAll('.timeline-row').length>0 && document.querySelector('.timeline-time').textContent.split(':').length>=3`);
+  await click('[data-result-tab=overview]'); await run(`window.scrollTo({top:0,behavior:'instant'})`);
+  await check('Findings restores the recommended next check', `!document.getElementById('summary').hidden`);
+  const desktop = await layout();
+  win.setSize(1000, 760); await capture('07-findings-1000'); const compact = await layout();
+  win.setSize(840, 640); await capture('08-findings-840'); const small = await layout();
+  const noOverflow = [desktop, compact, small].every(size => size.scrollWidth <= size.width);
+  checks.push({name:'no horizontal overflow at 1400, 1000 or 840 window widths', passed:noOverflow});
+  if (!noOverflow) throw new Error('The workspace overflowed horizontally.');
+  await click('#new-button'); await click('#confirm-discard');
+  await check('Continue without saving returns to the form', `!document.getElementById('investigation-form').hidden && document.getElementById('investigation-result').hidden`);
+  await check('new investigation resets to a ready general scan', `document.getElementById('general-mode').getAttribute('aria-pressed')==='true' && document.getElementById('problem-fields').hidden && document.getElementById('hours').value==='24' && document.querySelectorAll('.module-options input:checked').length===4`);
+  await check('primary general scan button is visible without scrolling in a compact window', `document.getElementById('investigate-button').getBoundingClientRect().bottom<=innerHeight && document.getElementById('investigate-button').getBoundingClientRect().top>=0`);
+  await capture('10-general-840');
+  win.setSize(1400,980);
+  await click('#targeted-mode');
+  await check('Specific problem shows description and timing controls', `!document.getElementById('problem-fields').hidden && !document.getElementById('problem').disabled && document.getElementById('problem').required && !document.getElementById('time-mode-control').hidden && document.getElementById('investigate-label').textContent==='Investigate problem'`);
+  await capture('09-specific-problem');
+  const expectedIncident = await run(`(() => {
+    document.getElementById('time-mode').value='incident';
+    document.getElementById('time-mode').dispatchEvent(new Event('change',{bubbles:true}));
+    const past=new Date(Date.now()-2*3600000);
+    document.getElementById('incident-time').value=new Date(past.getTime()-past.getTimezoneOffset()*60000).toISOString().slice(0,16);
+    document.getElementById('problem').value='Outlook crashes when opening an attachment.';
+    document.getElementById('problem').dispatchEvent(new Event('input',{bubbles:true}));
+    document.querySelectorAll('.module-options input').forEach(input=>{
+      input.checked=['applications','system'].includes(input.value);
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    });
+    return {time:new Date(document.getElementById('incident-time').value).toISOString(),hours:Number(document.getElementById('hours').value)};
+  })()`);
+  await check('specific-time mode shows incident input and hides lookback', `!document.getElementById('incident-control').hidden && document.getElementById('lookback-control').hidden && !document.getElementById('time-help').hidden`);
+  console.log('Checking incident submission against a rejecting fixture (the following IPC error is expected).');
+  await run(`document.getElementById('investigation-form').requestSubmit()`); await settle();
+  const request = investigationRequests[1];
+  const validIncidentRequest = investigationRequests.length === 2 && request.incidentTime === expectedIncident.time
+    && request.incidentWindowMinutes === 30 && request.mode === 'targeted' && request.hours === expectedIncident.hours
+    && request.problemDescription === 'Outlook crashes when opening an attachment.'
+    && JSON.stringify(request.categories) === JSON.stringify(['applications','system']);
+  checks.push({name:'incident request preserves ISO time, 30-minute radius, symptom and chosen sources', passed:validIncidentRequest});
+  if (!validIncidentRequest) throw new Error('Specific-time submission did not preserve its form values.');
+  await check('collector error retains the incident form and entered symptom', `!document.getElementById('investigation-form').hidden && !document.getElementById('investigate-button').disabled && document.getElementById('problem').value==='Outlook crashes when opening an attachment.' && document.getElementById('notice').textContent.includes('Live collection is unavailable')`);
+  await run(`(() => {
+    const future=new Date(Date.now()+3600000);
+    document.getElementById('incident-time').value=new Date(future.getTime()-future.getTimezoneOffset()*60000).toISOString().slice(0,16);
+    document.getElementById('investigation-form').requestSubmit();
+  })()`); await settle();
+  await check('future incident time displays a validation message', `!document.getElementById('notice').hidden && document.getElementById('notice').textContent.includes('Choose a problem time in the past')`);
+  const rejectedBeforeCollection = investigationRequests.length === 2;
+  checks.push({name:'future incident time never reaches the collector fixture', passed:rejectedBeforeCollection});
+  if (!rejectedBeforeCollection) throw new Error('A future incident time reached the collector fixture.');
+  await click('#general-mode');
+  await check('switching to general disables hidden requirements and restores all sources', `document.getElementById('problem-fields').hidden && document.getElementById('problem').disabled && !document.getElementById('problem').required && !document.getElementById('incident-time').required && document.getElementById('incident-control').hidden && !document.getElementById('lookback-control').hidden && document.querySelectorAll('.module-options input:checked').length===4`);
+  await click('#investigate-button');
+  const cleanGeneral=investigationRequests.at(-1);
+  const noStaleFilters=investigationRequests.length===3 && cleanGeneral.mode==='general' && cleanGeneral.problemDescription==='' && !cleanGeneral.incidentTime && !cleanGeneral.incidentWindowMinutes && !cleanGeneral.categories && selectModules(cleanGeneral).categories.length===4;
+  checks.push({name:'general scan ignores stale symptom, future incident time and custom targeted sources',passed:noStaleFilters});
+  if (!noStaleFilters) throw new Error('Specific-problem fields leaked into the general scan.');
+  await click('#targeted-mode');
+  await check('switching back preserves the specific problem draft', `document.getElementById('problem').value==='Outlook crashes when opening an attachment.' && !document.getElementById('problem-fields').hidden && document.getElementById('problem').required`);
+  if (rendererErrors.length) throw new Error(`Renderer errors: ${rendererErrors.join('; ')}`);
+  const result = {checks, rendererErrors, desktop, compact, small, savedCount:saved.length, exportCount:exportedReports.length};
+  await fs.writeFile(path.join(output, 'qa-result.json'), JSON.stringify(result, null, 2));
+  console.log(`UI smoke checks passed (${checks.length}). Screenshots: ${output}`);
+  win.destroy(); app.quit();
+}
+app.whenReady().then(start).catch(async error => {
+  await fs.mkdir(output, {recursive:true});
+  await fs.writeFile(path.join(output, 'qa-result.json'), JSON.stringify({checks, rendererErrors, failure:error.stack}, null, 2));
+  console.error(error.stack);
+  if (win && !win.isDestroyed()) win.destroy();
+  app.exit(1);
+});

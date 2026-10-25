@@ -3,3 +3,4 @@ reports/
 *.log
 release/
 release-desktop/
+artifacts/ui/
