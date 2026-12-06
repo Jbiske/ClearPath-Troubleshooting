@@ -1,26 +1,58 @@
 {
   "name": "clearpath-windows-diagnostics",
-  "version": "0.5.1",
+  "version": "0.7.0",
   "description": "A local Windows troubleshooting assistant",
   "author": "EventTrail",
   "main": "desktop/main.mjs",
   "private": true,
   "type": "module",
   "scripts": {
+    "prestart": "node scripts/build-collector.mjs",
     "start": "electron .",
+    "build:collector": "node scripts/build-collector.mjs",
     "test": "node --test",
     "test:ui": "node scripts/run-ui-smoke.mjs",
+    "test:collector": "node scripts/check-collector.mjs",
     "build": "node scripts/build-desktop.mjs"
   },
   "build": {
     "appId": "local.clearpath.diagnostics",
     "productName": "EventTrail",
-    "directories": { "output": "release-desktop" },
-    "files": ["desktop/**", "lib/**", "public/**", "package.json"],
-    "extraResources": [{ "from": "scripts/collectors", "to": "collectors", "filter": ["*.ps1"] }],
-    "win": { "icon": "assets/clearpath.ico", "signExecutable": false, "requestedExecutionLevel": "asInvoker" },
-    "portable": { "artifactName": "EventTrail-${version}-Portable.exe" },
-    "nsis": { "artifactName": "EventTrail-${version}-Setup.exe", "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "createStartMenuShortcut": true, "deleteAppDataOnUninstall": false }
+    "directories": {
+      "output": "release-desktop"
+    },
+    "files": [
+      "desktop/**",
+      "lib/**",
+      "public/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "artifacts/collector/win-x64",
+        "to": "collector",
+        "filter": [
+          "EventTrail.Collector.exe"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "assets/clearpath.ico",
+      "signExecutable": false,
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "portable": {
+      "artifactName": "EventTrail-${version}-Portable.exe"
+    },
+    "nsis": {
+      "artifactName": "EventTrail-${version}-Setup.exe",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false
+    }
   },
   "engines": {
     "node": ">=20"

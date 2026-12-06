@@ -11,7 +11,7 @@ if (!userData) throw new Error('Run this harness with npm run test:ui.');
 app.setName('EventTrail UI smoke checks');
 app.setPath('userData', path.resolve(userData));
 const sessions = new Map(), checks = [], rendererErrors = [], investigationRequests = [];
-let saved = [], exportedReports = [], win, failNextSave = false;
+let saved = [], exportedReports = [], win, failNextSave = false, nextInvestigation;
 
 async function start() {
   await fs.mkdir(output, {recursive:true});
@@ -28,6 +28,7 @@ async function start() {
   });
   handle('investigate', request => {
     investigationRequests.push(structuredClone(request));
+    if (nextInvestigation) { const result = nextInvestigation; nextInvestigation = undefined; sessions.set(result.id,result); return result; }
     throw new Error('Live collection is unavailable in UI smoke checks.');
   });
   handle('cancel', () => ({accepted:false}));
@@ -53,7 +54,7 @@ async function start() {
   handle('export', payload => { exportedReports.push(payload); return {saved:true}; });
   handle('reference', () => undefined);
   win = new BrowserWindow({
-    width:1400, height:980, show:false, backgroundColor:'#121018',
+    width:1400, height:980, show:false, backgroundColor:'#e8e5e0',
     webPreferences:{preload:path.join(root, 'desktop', 'preload.cjs'), sandbox:true, contextIsolation:true, nodeIntegration:false, backgroundThrottling:false},
   });
   win.webContents.on('console-message', (_event, ...args) => {
@@ -87,7 +88,28 @@ async function start() {
   await settle();
   await check('General check is selected and visible outside advanced options', `document.getElementById('general-mode').getAttribute('aria-pressed')==='true' && !document.getElementById('general-mode').closest('details') && !document.getElementById('targeted-mode').closest('details') && document.getElementById('general-mode').getClientRects().length>0 && document.getElementById('targeted-mode').getClientRects().length>0`);
   await check('general scan needs no description or incident time', `document.getElementById('problem-fields').hidden && document.getElementById('problem').disabled && !document.getElementById('problem').required && !document.getElementById('incident-time').required && document.getElementById('investigate-label').textContent==='Scan this PC' && document.querySelectorAll('.module-options input:checked').length===4`);
+  const theme = await run(`(() => {
+    const root=getComputedStyle(document.documentElement), card=getComputedStyle(document.getElementById('investigation-form')), primary=getComputedStyle(document.getElementById('investigate-button'));
+    const context=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+    const rgba=value=>{context.clearRect(0,0,1,1);context.fillStyle=value;context.fillRect(0,0,1,1);return [...context.getImageData(0,0,1,1).data];};
+    const luminance=rgb=>rgb.slice(0,3).map(channel=>{const value=channel/255;return value<=.04045?value/12.92:((value+.055)/1.055)**2.4;}).reduce((total,value,index)=>total+value*[.2126,.7152,.0722][index],0);
+    const foreground=rgba(primary.color), background=rgba(primary.backgroundImage==='none'?primary.backgroundColor:root.getPropertyValue('--primary').trim());
+    const luminances=[luminance(foreground),luminance(background)].sort((a,b)=>b-a);
+    return {colorScheme:root.colorScheme,backdropFilter:card.backdropFilter,surfaceAlpha:rgba(card.backgroundColor)[3]/255,primaryOpaque:foreground[3]===255&&background[3]===255,primaryContrast:(luminances[0]+.05)/(luminances[1]+.05)};
+  })()`);
+  const glassThemeReady=theme.colorScheme.split(/\s+/).includes('light') && /blur\([1-9]/.test(theme.backdropFilter) && theme.surfaceAlpha>0 && theme.surfaceAlpha<1 && theme.primaryOpaque && theme.primaryContrast>=4.5;
+  checks.push({name:'light glass surfaces retain readable primary button contrast',passed:glassThemeReady});
+  if (!glassThemeReady) throw new Error(`Glass theme failed readability or surface checks: ${JSON.stringify(theme)}`);
   await capture('01-start');
+  const fallbackCSS=await win.webContents.insertCSS('*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}');
+  try {
+    win.setSize(840,640); await settle();
+    await check('general scan controls remain visible and fit without backdrop blur', `getComputedStyle(document.getElementById('investigation-form')).backdropFilter==='none' && document.documentElement.scrollWidth<=innerWidth && ['general-mode','targeted-mode','investigate-button'].every(id=>{const element=document.getElementById(id),rect=element.getBoundingClientRect();return rect.width>0&&rect.height>0&&rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight&&!element.disabled;})`);
+    await capture('13-glass-fallback');
+  } finally {
+    await win.webContents.removeInsertedCSS(fallbackCSS);
+    win.setSize(1400,980); await settle();
+  }
   console.log('Checking one-button general scan against a rejecting fixture (the following IPC error is expected).');
   await click('#investigate-button');
   const generalRequest=investigationRequests[0];
@@ -108,8 +130,13 @@ async function start() {
   await click('#new-button'); await click('#confirm-save');
   await check('Save and continue opens a new investigation', `!document.getElementById('investigation-form').hidden && document.getElementById('investigation-result').hidden`);
   if (saved.length !== 1) throw new Error('Expected exactly one saved fixture.');
-  await click('[data-view=history]'); await click('[data-saved]');
+  await click('[data-view=history]'); await capture('12-saved-investigations'); await click('[data-saved]');
   await check('saved evidence reopens without unsaved changes', `document.getElementById('save-button').disabled && document.getElementById('save-status').textContent.startsWith('Saved')`);
+  await click('[data-view=evidence]');
+  await check('Original evidence navigation shows the events behind a saved investigation', `!document.getElementById('evidence-view').hidden && document.querySelectorAll('#evidence-list .evidence-row').length>0`);
+  await capture('14-original-evidence');
+  await click('[data-view=investigation]');
+  await check('returning from Original evidence preserves the saved investigation', `document.getElementById('evidence-view').hidden && !document.getElementById('investigation-result').hidden && document.getElementById('save-button').disabled && document.getElementById('save-status').textContent.startsWith('Saved')`);
   await click('.finding-card[data-finding]');
   await check('readable fields are shown with raw evidence collapsed', `document.querySelectorAll('#detail-content .detail-fields dt').length > 2 && [...document.querySelectorAll('#detail-content details')].every(detail=>!detail.open)`);
   await capture('03-evidence-details');
@@ -202,8 +229,16 @@ async function start() {
   if (!noStaleFilters) throw new Error('Specific-problem fields leaked into the general scan.');
   await click('#targeted-mode');
   await check('switching back preserves the specific problem draft', `document.getElementById('problem').value==='Outlook crashes when opening an attachment.' && !document.getElementById('problem-fields').hidden && document.getElementById('problem').required`);
+  const {collectInvestigation} = await import(pathToFileURL(path.join(root,'lib/collect-investigation.mjs')).href);
+  nextInvestigation = await collectInvestigation(root,{mode:'general',problemDescription:'',hours:24},{runner:async () => {throw Object.assign(new Error('Blocked by application control'),{win32Code:1260});}});
+  await click('#general-mode'); await click('#investigate-button');
+  await check('failed scan leads with collection failure and cannot assess device health', `document.getElementById('result-status').textContent==='Collection failed' && document.getElementById('summary').textContent.includes('Collection needs attention') && document.getElementById('summary').textContent.includes('Device health cannot be assessed') && document.getElementById('findings').textContent.includes('No diagnostic evidence was collected')`);
+  await check('failed scan exposes specific native collection errors', `document.getElementById('sources').textContent.includes('Windows security policy blocked') && !document.getElementById('sources').textContent.includes('PowerShell policy')`);
+  await capture('11-failed-collection');
+  await click('[data-collection]');
+  await check('failed scan action opens source errors without exposing technical details', `document.querySelector('.diagnostics').open && document.querySelector('#sources > details').open && !document.querySelector('#sources > details details').open`);
   if (rendererErrors.length) throw new Error(`Renderer errors: ${rendererErrors.join('; ')}`);
-  const result = {checks, rendererErrors, desktop, compact, small, savedCount:saved.length, exportCount:exportedReports.length};
+  const result = {checks, rendererErrors, theme, desktop, compact, small, savedCount:saved.length, exportCount:exportedReports.length};
   await fs.writeFile(path.join(output, 'qa-result.json'), JSON.stringify(result, null, 2));
   console.log(`UI smoke checks passed (${checks.length}). Screenshots: ${output}`);
   win.destroy(); app.quit();

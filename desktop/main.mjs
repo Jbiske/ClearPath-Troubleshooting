@@ -31,7 +31,7 @@ function handle(channel, callback) {
   });
 }
 async function start() {
-  nativeTheme.themeSource = 'dark';
+  nativeTheme.themeSource = 'light';
   const scanFile = path.join(app.getPath('userData'),'investigations.json');
   async function loadHistory() {
     await storageQueue;
@@ -68,7 +68,7 @@ async function start() {
     const previous=request.sessionId ? sessions.get(request.sessionId) : undefined;
     if(request.sessionId && !previous) throw new Error('Open the saved investigation before rerunning it.');
     scanController = new AbortController();
-    try { return remember(await collectInvestigation(app.isPackaged ? path.join(process.resourcesPath,'collectors') : path.join(root,'scripts','collectors'),request,{previous,signal:scanController.signal,onProgress:progress=>{if(win&&!win.webContents.isDestroyed())win.webContents.send('clearpath:progress',progress);}})); }
+    try { return remember(await collectInvestigation(app.isPackaged ? path.join(process.resourcesPath,'collector') : path.join(root,'artifacts','collector','win-x64'),request,{previous,signal:scanController.signal,onProgress:progress=>{if(win&&!win.webContents.isDestroyed())win.webContents.send('clearpath:progress',progress);}})); }
     finally { scanController = undefined; }
   });
   handle('cancel',()=>{if(!scanController)return {accepted:false};scanController.abort();return {accepted:true};});
@@ -85,7 +85,7 @@ async function start() {
     catch { throw new Error('The report could not be written to this location. Try another folder.'); }
   });
   handle('reference', async url => { if (!allowedReference(url)) throw new Error('Only Microsoft troubleshooting references can be opened.'); await shell.openExternal(url); });
-  win = new BrowserWindow({width:1400,height:980,minWidth:840,minHeight:640,title:'EventTrail',backgroundColor:'#121018',show:false,autoHideMenuBar:true,icon:path.join(root,'public','app-icon.png'),webPreferences:{preload:path.join(root,'desktop','preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
+  win = new BrowserWindow({width:1400,height:980,minWidth:840,minHeight:640,title:'EventTrail',backgroundColor:'#e8e5e0',show:false,autoHideMenuBar:true,icon:path.join(root,'public','app-icon.png'),webPreferences:{preload:path.join(root,'desktop','preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
   win.webContents.on('will-prevent-unload', event => {
     const choice=dialog.showMessageBoxSync(win,{type:'question',title:'Unsaved investigation',message:'Keep this investigation open?',detail:'The latest evidence or notes have not been saved. Keep editing to save them on this PC.',buttons:['Keep editing','Discard and close'],defaultId:0,cancelId:0,noLink:true});
     if (choice===1) event.preventDefault();

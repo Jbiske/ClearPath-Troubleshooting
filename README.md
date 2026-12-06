@@ -1,20 +1,20 @@
-# EventTrail Desktop · 0.5
+# EventTrail Desktop · 0.7.0
 
-A local Windows troubleshooting assistant with a simpler dark purple interface. Run a general check or describe a specific problem, follow the event timeline, choose a manual next check, and compare another collection with the preserved evidence.
+A local Windows troubleshooting assistant with a light glass interface: translucent panels, a soft warm background, clear blue selections, and readable dark text. Run a general check or describe a specific problem, follow the event timeline, choose a manual next check, and compare another collection with the preserved evidence.
 
 ## Run it
 
-- `release-desktop/EventTrail-0.5.1-Portable.exe`: Windows x64 executable; no installation required.
-- `release-desktop/EventTrail-0.5.1-Setup.exe`: per-user installer with shortcuts.
+- `release-desktop/EventTrail-0.7.0-Portable.exe`: Windows x64 executable; no installation required.
+- `release-desktop/EventTrail-0.7.0-Setup.exe`: per-user installer with shortcuts.
 - `Start-EventTrail.cmd`: opens the unpacked desktop build when available, otherwise the development app. The earlier `Start-Clearpath.cmd` forwards to it.
 
-Packaged builds include the runtime and collectors. They need no browser, Node installation, server, account, or AI API key. Executables are unsigned. Windows PowerShell 5.1 and permission to read the selected sources are required for live collection; the app does not elevate or bypass execution policy.
+Packaged builds include Electron and a compiled Windows collector with its self-contained .NET runtime. They need no browser, Node installation, .NET installation, PowerShell, server, account, or AI API key. Live collection uses Windows APIs directly and makes no PowerShell execution-policy changes. Executables are unsigned; Windows application-control rules and permission to read the selected sources still apply. The app does not elevate.
 
 ## Investigation workflow
 
 1. **General check** is selected when the app opens. Click **Scan this PC** to check all four sources over the last 24 hours without entering a description. Choose a different lookback if needed. **Collection options** contains optional source overrides.
 2. For a focused investigation, choose the visible **Specific problem** card, describe the issue, and optionally select a local problem time. Specific-time collection covers 30 minutes either side, ending no later than collection start. Keyword matching suggests sources and explains why; an unmatched description selects three exploratory sources without asserting a diagnosis. Switching back to General check restores all sources and ignores the specific description and incident time.
-3. Click **Scan this PC** or **Investigate problem**. Real source progress appears. **Cancel** stops the active PowerShell process and further modules; evidence from completed modules remains available. Closing the app cancels collection too.
+3. Click **Scan this PC** or **Investigate problem**. Real source progress appears. **Cancel** stops the active collector process and further modules; evidence from completed modules remains available. Closing the app cancels collection too.
 4. Results lead with one next check and up to three supporting findings. **Findings** shows concise grouped issues; **Timeline** orders failures and successes around the reported problem time. Background events are optional. Readable symptom fields precede expandable original evidence, XML, and configuration details. Limited coverage stays visible above the collapsed **Collection details**.
 5. Mark findings reviewed or steps tried, then **Save** to retain evidence and notes. The save indicator tracks changes; replacing unsaved work offers save, continue without saving, or keep editing. Closing with unsaved work offers keep editing or discard and close. **Saved** opens previous investigations.
 6. **Check again** collects a fresh lookback ending now, retains up to three complete independent earlier runs, and opens **Changes**. Comparisons distinguish new, recurring, and not-observed finding groups, including shared historical event counts and differences in source coverage/window duration. Not observed never means fixed. A historical incident is intentionally not reused for the fresh check. Sample investigations rerun with sample evidence only.
@@ -31,7 +31,7 @@ General check and Specific problem are always visible at the top of the form. Ne
 | Networking | WLAN operational connection/association/disconnection events 8001, 8002, 8003, 11001, 11002; System DNS timeout 1014; selected TCPIP/NDIS/Netwtw driver warnings; current adapters, IP/DNS configuration, and connection profiles |
 | System context | System and Setup Critical/Error/Warning events, including shutdown/service context |
 
-Collection uses an absolute UTC window anchored at scan start, fixed PowerShell files, and validated arguments. The description is never passed to PowerShell. No active connectivity probes, cache deletion, downloads, configuration changes, or repairs run.
+Collection uses an absolute UTC window anchored at scan start, fixed Windows Event Log queries, and validated module/time arguments. The C# helper uses `EventLogReader` for events and .NET network APIs or direct local WMI/CIM reads for configuration snapshots. It does not invoke PowerShell, and the problem description is never passed to the helper. No active connectivity probes, cache deletion, downloads, configuration changes, or repairs run.
 
 Recurring symptoms group by category, provider, event ID, component identity, failure type, and relevant signature fields such as faulting module, exception, update revision, error, or wireless reason code. Process IDs, offsets, message text, and app versions do not fragment otherwise matching crashes. Missing app/update/network identities remain separate. XML named fields are preferred; known provider properties and limited English message fallbacks support older evidence. Original fields remain available.
 
@@ -46,11 +46,12 @@ Time correlation links matching crash/report events or components within five mi
 - `lib/modules.mjs`: collector descriptors, deterministic selection, request validation.
 - `lib/investigation.mjs`: schema-v2 sessions, incident windows, notes, history, bounded nonrecursive detailed earlier runs.
 - `lib/comparison.mjs`: finding comparisons, overlapping-event counts, source/window qualifications.
-- `scripts/collectors/`: independently runnable modules and shared event/snapshot capture helpers.
-- `lib/collector-runner.mjs` and `lib/collect-investigation.mjs`: bounded PowerShell execution, cancellation, module progress, partial results, source errors.
+- `collector/`: compiled C# Windows Event Log and local network-configuration collector; fixed sources, bounded records/fields, per-source errors, and deterministic `--self-test` checks. Version 0.6.0 removes the earlier PowerShell collection scripts.
+- `scripts/build-collector.mjs`: publishes the self-contained Windows x64 helper to `artifacts/collector/win-x64`.
+- `lib/collector-runner.mjs` and `lib/collect-investigation.mjs`: bounded helper execution, cancellation, module progress, partial results, source and launch errors.
 - `lib/normalize.mjs`, `lib/correlate.mjs`, `lib/analysis.mjs`, `lib/explanations.mjs`: structured symptoms, deduplication, recovery, correlation, conservative summaries.
 - `desktop/`: Electron main process and narrow preload bridge. The renderer has no Node or filesystem access; context isolation, sandboxing, CSP, permission denial, navigation restrictions, sender validation, and HTTPS Microsoft-reference allowlisting remain enabled.
-- `public/`: simplified local UI, event timelines, run comparison, readable evidence drawers, previewed sharing summaries and complete Markdown reports.
+- `public/`: light glass local UI, event timelines, run comparison, readable evidence drawers, previewed sharing summaries and complete Markdown reports.
 
 Sessions store problem description, absolute window, categories and selection reasons, device metadata, coverage, module progress, events, current snapshots, findings, correlations, summary, manual notes, activity, and prior-run counts. Main-process session records are authoritative; the UI cannot submit arbitrary reports for persistence.
 
@@ -59,7 +60,8 @@ Saving writes atomically to `%APPDATA%/Clearpath/investigations.json`, limited t
 ## Limits
 
 - This is selected diagnostic coverage, not every Windows log or cache. No Security log, browser history/cache, crash dumps, arbitrary app logs, verbose installer files, CBS/DISM logs, or WindowsUpdate ETL parsing yet. VPN and wired-network coverage is limited to the listed sources/snapshots.
-- A source query returns at most 200 newest events. Reaching the cap is treated as incomplete, even if the true count happens to be exactly 200. Each module has a 75-second timeout and 24 MB output limit; four modules can take up to about five minutes. Unavailable channels, permission errors, policy failures, and timeout/buffer errors are visible. A failed module does not erase another module's results.
+- A source query returns at most 200 newest matching events. Reaching the cap is treated as incomplete, even if the true count happens to be exactly 200. `Netwtw*` provider matching filters records without letting unrelated System events consume that limit. Each event source has a 15-second budget, with its remaining time passed to the native reader; a source timeout is partial coverage and retains events already read. Each module also has a 75-second timeout and 24 MB output limit. Unavailable channels, permission errors, application-control launch blocks, and timeout/buffer errors are visible. A failed module does not erase another module's results.
+- Network snapshots retain at most 256 records. Direct WMI queries have five-second deadlines and preserve completed records with explicit partial-coverage details. Missing or unrecognized fields remain unavailable with their original values or limitations; they are not replaced with assumed network identity or connectivity.
 - Message/XML/data/property caps are 32,768/65,536/16,384/16,384 characters. Truncated fields are explicitly labeled. An aborted or failed module cannot return its unfinished evidence.
 - Provider schemas differ by Windows version, localization, and installer. Known mappings are deliberately limited. Unknown warnings/errors keep evidence and have no specific translation. Malformed IDs/timestamps are excluded from analysis with counts. Correlations cap at 100 links.
 - Events are historical. No later success collected can mean missing coverage rather than an active fault. App/service/DNS recovery is not collected. Snapshots describe configuration at collection time, not the historical event time. WER reports may accompany the same crash; normal disconnects and noisy DCOM warnings are context, not additional confirmed faults.
@@ -70,19 +72,28 @@ Saving writes atomically to `%APPDATA%/Clearpath/investigations.json`, limited t
 
 ```powershell
 npm ci
+npm run build:collector
+.\artifacts\collector\win-x64\EventTrail.Collector.exe --self-test
 npm start
 npm test
 npm run test:ui
 npm run build
 ```
 
-Use Node 20 or newer. If dependencies were installed with scripts disabled, run `node node_modules/electron/install.js` before `npm start`. Builds produce portable and NSIS Windows x64 artifacts, bundling `scripts/collectors/*.ps1` under `resources/collectors`. To regenerate the icon, run `powershell -NoProfile -File scripts/create-icon.ps1`.
+Development requires Node 20 or newer and the .NET 10 SDK. `npm start` builds the collector through `prestart`; `npm run build` also builds it before packaging. The explicit `build:collector` command is useful for running the helper's deterministic self-tests, which do not collect live evidence. The build script uses `EVENTTRAIL_DOTNET` when set, then a local `.tools/dotnet` SDK if available, otherwise `dotnet` on PATH. If dependencies were installed with scripts disabled, run `node node_modules/electron/install.js` before `npm start`.
+
+Builds produce portable and NSIS Windows x64 artifacts containing `resources/collector/EventTrail.Collector.exe`. The [self-contained .NET deployment](https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/) includes the helper's runtime; the SDK is needed only to build it. `Start-EventTrail.cmd` uses `npm start` for its development fallback so the collector is built before Electron starts. The optional icon-generation script remains a developer-only PowerShell utility.
 
 Unit tests exercise recurring variable crashes, provider identity, noisy events, success/recovery ordering and identities, different subsequent error codes, partial collection, cancellation, malformed results, time/component correlations, session history, argument/IPC payload policies, and complete exports. Windows-specific checks and the validation record are in [docs/windows-validation.md](docs/windows-validation.md).
 
+Version 0.7.0's visual update passed all 79 JavaScript unit tests and 43 isolated UI checks. Review covered the light glass surfaces, readable primary action, minimum 840×640 window, a no-blur fallback, Saved investigations, Original evidence, and the existing investigation/sharing workflow. The earlier 0.6.0 live collector checks remain recorded separately; this restyle does not claim a new live collection result.
+
+On an authorized Windows device, `npm run test:collector` performs optional read-only live validation of all four modules, UTC bounds, source filters/counts, snapshots, bundled-runtime operation, and actual helper cancellation. It prints counts and check results rather than raw evidence, and does not save investigations. The validation script uses Windows PowerShell to inspect execution policies and launch a restricted child for comparison; the application's collector does not depend on PowerShell. It verifies that execution policies remain unchanged.
+
 ## Primary references
 
-- [Microsoft Get-WinEvent filtering and XML](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.diagnostics/get-winevent?view=powershell-5.1)
+- [Microsoft EventLogReader API](https://learn.microsoft.com/dotnet/api/System.Diagnostics.Eventing.Reader.EventLogReader)
+- [Microsoft self-contained single-file .NET deployment](https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/)
 - [Microsoft application crash investigation](https://learn.microsoft.com/en-us/troubleshoot/windows-server/performance/troubleshoot-application-service-crashing-behavior)
 - [Microsoft Windows Installer error codes](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes)
 - [Microsoft Windows Update troubleshooting](https://support.microsoft.com/en-us/windows/troubleshoot-problems-updating-windows-188c2b0f-10a7-d72f-65b8-32d177eb136c)

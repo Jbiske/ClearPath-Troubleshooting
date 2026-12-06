@@ -4,3 +4,7 @@ reports/
 release/
 release-desktop/
 artifacts/ui/
+artifacts/collector/
+.tools/
+collector/bin/
+collector/obj/

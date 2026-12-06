@@ -1,6 +1,77 @@
-# Windows validation · EventTrail 0.5
+# Windows validation · EventTrail 0.7.0
 
-## EventTrail 0.5 checks
+## EventTrail 0.7.0 glass interface checks
+
+Version 0.7.0 adds a light glass interface with translucent surfaces, a warm background, clear blue selected states, dark text, and light native window styling. General check remains the default, with the one-button **Scan this PC** action and **Specific problem** beside it. The collector implementation and investigation behavior remain as validated for version 0.6.0 below; the helper version is supplied by the desktop build.
+
+Validation on the development Windows host:
+
+- All 79 JavaScript unit tests and 43 isolated UI checks passed, with no renderer errors.
+- Computed styling confirmed the light color scheme, a glass panel background alpha of approximately 0.678, and a 28-pixel backdrop blur. The primary button's opaque text/background contrast measured 6.40:1.
+- At the minimum 840×640 window size, **Scan this PC** remained visible and the workspace had no horizontal overflow. Temporarily disabling backdrop blur in the isolated harness preserved the visible General check, Specific problem, and scan controls at that size.
+- Screenshot review covered General check, Specific problem, Findings, Timeline, Changes, evidence details, sharing, failed collection, Saved investigations, and Original evidence. Navigating from a saved investigation to Original evidence and back retained its saved state.
+- Portable and NSIS 0.7.0 builds completed. All 25 packaged desktop/library/renderer files matched the workspace by hash; the bundled collector matched the published helper, and packaged metadata reported 0.7.0.
+- Windows Application Control blocked execution of the rebuilt unsigned 0.7.0 helper on this host during the final version/self-test check. No policy or execution workaround was applied. Native self-tests and live collection with this exact rebuilt executable remain pending on an approved device or after signing/allowlisting.
+
+These UI checks use sample data, in-memory storage, and stubbed export handlers; they do not read device logs or exercise the native Save As dialog. No new live collector result is asserted for the 0.7.0 visual update. The 0.6.0 live checks below retain their original version and scope.
+
+## EventTrail 0.6.0 collector checks
+
+Version 0.6.0 replaces the application's PowerShell collection path with the bundled C# helper `resources/collector/EventTrail.Collector.exe`. It uses fixed Windows Event Log queries, .NET network APIs, and direct local WMI/CIM configuration reads. The helper's .NET runtime is self-contained: packaged use requires neither the .NET SDK/runtime installation nor PowerShell. The application does not change execution policy or request elevation. Source permissions and Windows executable application-control rules still apply.
+
+Development builds require Node 20 or newer and the .NET 10 SDK. `EVENTTRAIL_DOTNET` can identify a private SDK executable; the build script also checks `.tools/dotnet` before PATH. `npm start` builds the helper through `prestart`, and the development fallback in `Start-EventTrail.cmd` uses that command. Packaging builds the same helper first.
+
+```powershell
+npm ci
+npm run build:collector
+.\artifacts\collector\win-x64\EventTrail.Collector.exe --self-test
+npm test
+npm run test:ui
+npm run build
+```
+
+The helper self-tests are deterministic fixtures. They check argument rejection, UTC query bounds and source selectors, provider-prefix matching, XML named/unnamed/UserData fields, truncation labels, DTD/oversize rejection, source-error classification, JSON shape, and network-field interpretation. They do not collect event logs or local network configuration. JavaScript tests inject collector results and failures; UI tests use isolated sample data and storage.
+
+For optional read-only live validation on an authorized Windows device, run:
+
+```powershell
+npm run test:collector
+```
+
+This script checks the published helper using existing logs and network configuration. It prints only source/event counts and check results, without raw logs or saved investigations. Windows PowerShell is used by this validation script to inspect policies and launch a child with effective `Restricted` policy; live collection itself uses the compiled helper. The script compares all policy scopes before and after, checks a non-elevated token, verifies the bundled runtime, and waits for an aborted helper to exit.
+
+Version 0.6.0 validation completed on the development Windows host:
+
+- All 79 JavaScript unit tests and 39 isolated UI checks passed. UI checks include an incomplete-scan next check that opens source errors.
+- The C# Release build completed with zero warnings/errors; all 11 deterministic native self-test groups passed, including the packaged helper. Self-tests also passed with .NET runtime-root environment variables pointed at unavailable paths.
+- Read-only live validation exercised all four modules and returned 20 event records and three network snapshots. Schema, source filters, retained counts, UTC windows, field limits, and cap qualifications passed. These are point-in-time counts, not expected results on another device.
+- The applications helper ran under effective `Restricted` policy in a non-elevated child, returning four events with all three event sources readable. All five policy scopes were unchanged before and after validation; both normal and restricted children used non-elevated tokens.
+- Aborting a real helper through `AbortController` produced cancellation and confirmed that the native child closed and exited.
+- Portable and NSIS Windows x64 version 0.6.0 artifacts built successfully. Packaged version metadata reported 0.6.0; all 25 checked main-process/library/renderer files matched the workspace by hash, and the packaged 75,105,225-byte helper matched the published helper by hash. Resources contained no `.ps1` collector files.
+
+Executing the full installer and testing the new build on the originally affected device remain pending. The isolated UI checks use fixtures rather than a live scan. A single development host does not establish compatibility with every Windows/provider/application-control configuration. Earlier records below apply only to their stated versions.
+
+| Check | Expected result |
+| --- | --- |
+| Start the 0.6.0 portable build on a Windows x64 device without a separately installed .NET runtime | The application and bundled helper run with their packaged runtimes; no runtime installation prompt |
+| Launch normally from Explorer under the device's existing PowerShell policy | General check works without a process-scope policy workaround; no PowerShell child process or execution-policy change |
+| Inspect the unpacked resources | `resources/collector/EventTrail.Collector.exe` is present; collection does not depend on `resources/collectors/*.ps1` |
+| General check | All four modules are scheduled; source counts represent retained events or records, and the default remains 24 hours |
+| Specific problem at a historical time | Actual UTC bounds cover the selected ±30-minute interval, with no events queried from the future |
+| Compare a retained record with Event Viewer | Provider/log/event ID, record ID, timestamp, message, XML, named fields, positional properties, and activity ID match the selected source |
+| Missing or unreadable channel/provider | Source error and native details are visible; other sources and previously retained records remain available |
+| Record XML or ordered-property read failure | Source is partial; readable evidence already captured is retained, and the affected event's read errors are explicit |
+| Matching driver events behind unrelated System events | Only exact TCPIP/NDIS or `Netwtw*` matches consume the 200-event limit; unrelated records never establish a false cap or successful zero-result shortcut |
+| Source budget, event cap, or partial network snapshot | Coverage is limited explicitly; the remaining 15-second event-source budget is passed to the native reader, and native timeout 258 is partial coverage. Five-second WMI deadlines preserve completed records where available |
+| Cancel during a later module | Active helper exits, further modules are not scheduled, and completed earlier modules remain available; the unfinished module's evidence is not asserted complete |
+| Keep editing after an unsaved-close prompt | Application and active collection remain open; discard-and-close cancels collection |
+| Windows denies execution of the helper | Visible collector launch/security error with technical details; no automatic policy change or elevation |
+
+Run live comparisons only on an authorized device using existing logs and configuration. Do not deliberately crash applications, interrupt networking, change permissions or policies, or clear saved investigations for validation. On the affected device, launch from Explorer or a normal new session so it does not inherit the earlier temporary process-scope PowerShell workaround. Keep exported evidence local unless the user authorizes sharing it.
+
+The [Microsoft single-file deployment documentation](https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/) explains self-contained runtime packaging and architecture-specific binaries. A successful helper self-test verifies fixture logic, not the device's source permissions, provider schemas, or application-control policy.
+
+## Earlier EventTrail 0.5 checks
 
 Version 0.5.1 makes **General check** the visible default with **Scan this PC**, and shows **Specific problem** beside it. Verify that a fresh scan needs no description and includes all four sources. Switching from a specific incident back to General check must drop the hidden description, incident timestamp, and earlier custom source selection. New investigation resets to general mode and 24 hours. The primary scan action should fit without scrolling at the minimum 840×640 window size. The isolated UI suite now covers these paths in addition to the earlier workflow.
 
@@ -18,9 +89,11 @@ Validation on October 20, 2026: all 62 unit tests and 27 isolated renderer lifec
 
 ## Earlier 0.4 validation and compatibility checklist
 
+The following commands and results document the earlier PowerShell-based version 0.4. They are historical reference, not current runtime requirements or validation results.
+
 Use a Windows x64 test device with Windows PowerShell 5.1. Compare existing records rather than deliberately crashing software, disabling networks, uninstalling updates, changing permissions, or weakening execution policy. Controlled installation/update reproduction should be done separately in an authorized disposable lab.
 
-## Automated checks
+### Automated checks
 
 ```powershell
 npm ci
@@ -30,21 +103,9 @@ npm run build
 
 Tests inject collector responses and failures, so they do not depend on a particular device's logs. They cover varying crash messages, noisy providers, matching and nonmatching successes, failures after success, partial source/module collection, cancellation before/during modules, invalid JSON, correlation windows, unknown identities, preserved raw fields, session notes/runs, and report contents.
 
-Parse all collector files under Windows PowerShell:
+Version 0.4 also parsed all five PowerShell collectors with the Windows PowerShell parser. Those scripts were removed in version 0.6.0; the old parser check is no longer applicable. Current collector validation uses the native helper's `--self-test` command above.
 
-```powershell
-Get-ChildItem scripts/collectors/*.ps1 | ForEach-Object {
-    $parseTokens = $null
-    $parseErrors = $null
-    [System.Management.Automation.Language.Parser]::ParseFile(
-        $_.FullName, [ref]$parseTokens, [ref]$parseErrors
-    ) | Out-Null
-    if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
-    Write-Output ($_.Name + ': syntax OK')
-}
-```
-
-## Desktop workflow checks
+### Desktop workflow checks
 
 | Check | Expected result |
 | --- | --- |
@@ -67,7 +128,7 @@ Get-ChildItem scripts/collectors/*.ps1 | ForEach-Object {
 
 Do not clear a user's existing saved history as part of validation. Use an isolated test profile when validating deletion/storage failures. Review sensitive report contents before sharing.
 
-## Compare with Event Viewer
+### Compare with Event Viewer
 
 1. Identify a collected provider, log, event ID, record ID, and UTC timestamp from a finding. Find that record in Event Viewer using the same absolute range. Compare the rendered message and Details → XML with Clearpath. Counts can overlap across queries; Clearpath deduplicates a record by log/provider/record/time and retains collection source names.
 2. Check known Application Error 1000 fields: AppName, ModuleName, ExceptionCode, ProcessId. Different ProcessId/message/version fields should group when the signature matches; a different app/module/exception should remain separate.
@@ -76,11 +137,11 @@ Do not clear a user's existing saved history as part of validation. Use an isola
 5. Compare app crash and WER events within five minutes for the same app. WER is contextual and should not add another confirmed crash. Check DNS/update timing links against the two-minute rule and limited connectivity codes; the UI must state causation is not established.
 6. Compare current network snapshots to read-only Windows adapter/IP/profile views. Do not interpret those snapshots as conditions at a historical failure time.
 
-## Partial and restricted environments
+### Partial and restricted environments
 
 Use devices/profiles that already have missing channels or restricted log access. The app must report source name, error code, readable explanation, and native details while retaining other sources. It must not prompt for elevation or change execution policy. A denied script should produce a module error and allow the next module to run. Shorten the lookback if a cap is reached. Unit fixtures provide cap, timeout, malformed output, and partial-collection cases without modifying the host.
 
-## Validation record
+### Validation record
 
 This iteration's automated and local Windows results are recorded below after testing. A single device does not cover every Windows version, provider schema, locale, managed policy, or installer. Those cases remain manual compatibility work.
 
