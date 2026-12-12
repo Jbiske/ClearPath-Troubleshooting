@@ -4,5 +4,10 @@ reports/
 release/
 release-desktop/
 artifacts/ui/
+<<<<<<< HEAD
+=======
+artifacts/collector/
+.tools/
+>>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
 collector/bin/
 collector/obj/

@@ -34,6 +34,12 @@ test('already cancelled collection runs no commands',async()=>{
 test('unavailable sources mark a module partial even when the command succeeds',async()=>{
   const session=await collectInvestigation('unused',{...request,categories:['networking']},{runner:async()=>({...result('networking'),coverage:[{name:'Wireless',status:'unavailable',error:{message:'Permission denied'}}]})});assert.equal(session.status,'failed');assert.equal(session.moduleProgress[0].status,'partial');assert.ok(session.summary.unknowns.some(u=>u.includes('Permission denied')));
 });
+test('all-partial sources retain a partial result when some evidence was collected',async()=>{
+  const event={id:1000,provider:'Application Error',log:'Application',level:2,recordId:1,time:'2026-10-11T12:00:00Z',data:{AppName:'Outlook.exe'},message:'crash'};
+  const session=await collectInvestigation('unused',{...request,categories:['applications']},{runner:async()=>({...result('applications',[event]),coverage:[{name:'Application warnings',status:'partial',count:1,error:{code:'source-timeout',message:'Source time budget reached.'}}]})});
+  assert.equal(session.status,'partial'); assert.equal(session.events.length,1); assert.equal(session.collectionState.noDiagnosticEvidence,false);
+  assert.equal(session.findings[0].component,'Outlook.exe'); assert.ok(session.summary.unknowns.some(item=>item.includes('Source time budget')));
+});
 test('malformed collector output is represented as an informative module error',async()=>{
   const session=await collectInvestigation('unused',{...request,categories:['applications']},{runner:async()=>{throw new SyntaxError('invalid JSON');}});assert.equal(session.status,'failed');assert.equal(session.collectionCoverage[0].error.code,'invalid-output');
 });

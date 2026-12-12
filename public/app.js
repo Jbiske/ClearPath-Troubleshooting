@@ -139,7 +139,8 @@ async function collect(input, example = false) {
   try {
     const data = await (example ? api.getDemo(input) : api.investigate(input)); setReport(data);
     if (data.status === 'cancelled') notify('Cancelled. Evidence from completed sources is available.');
-    else if (['partial','failed'].includes(data.status)) notify('Some evidence is missing. Check collection details before ruling out a cause.', true);
+    else if (data.status === 'failed') notify('Collection failed. Open Collection details for the reported errors, then try again.', true);
+    else if (data.status === 'partial') notify('Some evidence is missing. Check collection details before ruling out a cause.', true);
     else if (example) notify('Sample investigation. These events are illustrative; no device logs were read.');
   } catch (error) { notify(error.message, true); }
   finally { setBusy(false, example); }
@@ -155,6 +156,10 @@ function setReport(data, fromSaved = false) {
   window.scrollTo({top:0}); updateControls();
 }
 function focusFindings() { return report.findings.filter(f => f.relevance.rank <= 1 && !f.noise && !['context','unknown'].includes(f.status)); }
+function needsCollectionFirst() {
+  const noEvidence = report.collectionState?.noDiagnosticEvidence ?? !(report.events.length || report.snapshots.some(s => Array.isArray(s.details) ? s.details.length : s.details && Object.keys(s.details).length));
+  return noEvidence && report.status !== 'cancelled' && (['failed','partial'].includes(report.status) || report.collectionCoverage.some(c => c.status !== 'read'));
+}
 function summaryStep() {
   const focus = focusFindings();
   const active = focus.find(f => f.status !== 'recovery-observed');
@@ -169,12 +174,13 @@ function render() {
   $('result-window').textContent = `${date(report.timeWindow.start)} – ${date(report.timeWindow.end)} · ${report.events.length} events${report.incidentTime ? ` · Problem at ${date(report.incidentTime)}` : ''}`;
   const limited = report.collectionCoverage.filter(c => c.status !== 'read' || c.capped);
   const complete = report.status === 'completed';
-  $('result-status').textContent = complete ? 'Collection complete' : report.status === 'cancelled' ? 'Collection cancelled' : 'Collection incomplete';
+  $('result-status').textContent = complete ? 'Collection complete' : report.status === 'cancelled' ? 'Collection cancelled' : report.status === 'failed' ? 'Collection failed' : 'Collection incomplete';
   $('result-status').classList.toggle('coverage-error', !complete);
   $('coverage-summary').textContent = limited.length ? `${limited.length} limited or unavailable` : `${report.collectionCoverage.length} sources read`;
   const {active, focus, step} = summaryStep();
+  const collectionFirst = needsCollectionFirst();
   const facts = focus.slice(0,3).map(f => `<button class="fact" data-finding="${esc(f.id)}"><strong>${esc(f.title)}</strong><span>${f.count} recorded ${f.count === 1 ? 'failure' : 'failures'} · latest ${esc(date(f.lastSeen))}</span><span>${esc(states[f.status])}</span></button>`).join('');
-  $('summary').innerHTML = `<span class="eyebrow">${active ? 'Start here' : focus.length ? 'Check the current symptom' : 'Next check'}</span><h2>${esc(step)}</h2><p>${esc(active ? `Suggested because: ${active.title}. ${active.relevance.label}.` : 'Compare the collected evidence with what you experienced.')}</p>${active ? `<button class="text-button" data-finding="${esc(active.id)}">See evidence & steps ${icon('arrow')}</button>` : ''}${limited.length ? '<p class="coverage-error">Some sources are missing or limited. Open Collection details below.</p>' : ''}${facts ? `<div class="supporting-facts">${facts}</div>` : ''}`;
+  $('summary').innerHTML = `<span class="eyebrow">${collectionFirst ? 'Collection needs attention' : active ? 'Start here' : focus.length ? 'Check the current symptom' : 'Next check'}</span><h2>${esc(collectionFirst ? 'Review the collection errors, then try again.' : step)}</h2><p>${esc(collectionFirst ? 'No diagnostic evidence was collected. Device health cannot be assessed from this scan.' : active ? `Suggested because: ${active.title}. ${active.relevance.label}.` : 'Compare the collected evidence with what you experienced.')}</p>${collectionFirst ? `<button class="text-button" data-collection>Open Collection details ${icon('arrow')}</button>` : active ? `<button class="text-button" data-finding="${esc(active.id)}">See evidence & steps ${icon('arrow')}</button>` : ''}${limited.length && !collectionFirst ? '<p class="coverage-error">Some sources are missing or limited. Open Collection details below.</p>' : ''}${facts ? `<div class="supporting-facts">${facts}</div>` : ''}`;
   $('sources').innerHTML = report.diagnosticCategories.map(id => `<details class="coverage-item"><summary>${esc(names[id])} <span class="muted">${esc(report.moduleProgress.find(m => m.moduleId === id)?.status || 'unknown')}</span></summary>${report.collectionCoverage.filter(c => c.moduleId === id).map(c => `<div class="coverage-item"><strong>${esc(c.name)}</strong><p>${esc(c.status)} · ${c.count || 0} entries${c.capped ? ' · event limit reached' : ''}</p>${c.error ? `<p class="coverage-error">${esc(c.error.message)}</p>` : ''}${c.reason ? `<p>${esc(c.reason)}</p>` : ''}<details><summary>Technical details</summary><pre>${esc(JSON.stringify(c,null,2))}</pre></details></div>`).join('')}</details>`).join('') + `<details><summary>Limits of this investigation</summary><ul>${report.summary.unknowns.map(u => `<li>${esc(u)}</li>`).join('')}</ul></details>`;
   $('snapshots').innerHTML = report.snapshots.length ? report.snapshots.map(s => `<details class="coverage-item"><summary>${esc(s.name)}</summary><p>Current at ${esc(date(s.collectedAt))}; not a historical record.</p><pre>${esc(JSON.stringify(s.details,null,2))}</pre></details>`).join('') : '<p class="muted">No configuration snapshots collected.</p>';
   $('activity').innerHTML = report.history.slice(-6).reverse().map(h => `<div class="activity-item"><time>${esc(date(h.time))}</time>${esc(h.detail)}</div>`).join('') + `<details><summary>Full activity</summary><pre>${esc(JSON.stringify(report.history,null,2))}</pre></details>`;
@@ -189,6 +195,7 @@ function renderHealth() {
 }
 function renderFindings() {
   if (!report) return;
+  if (needsCollectionFirst()) { $('findings').innerHTML = '<p class="empty-state">No diagnostic evidence was collected. Review Collection details and run the check again.</p>'; return; }
   const q = $('finding-search').value.toLowerCase(), category = $('category').value;
   const findings = report.findings.filter(f => (category === 'all' || f.category === category) && ($('show-context').checked || f.severity !== 'background') && (!q || `${f.title} ${f.component} ${f.evidence.map(e => `${e.provider} ${e.id} ${e.message}`).join(' ')}`.toLowerCase().includes(q)));
   $('findings').innerHTML = findings.length ? findings.map(f => `<button class="finding-card" data-finding="${esc(f.id)}"><span class="finding-icon ${f.status === 'recovery-observed' ? 'green' : f.severity === 'attention' ? 'amber' : 'blue'}">${icon(f.category === 'applications' ? 'app' : f.category === 'windows-update' ? 'update' : 'info')}</span><div class="finding-main"><h3>${esc(f.title)}</h3><p>${f.count} recorded ${f.status === 'context' ? 'background events' : f.status === 'unknown' ? 'unclassified events' : f.count === 1 ? 'failure' : 'failures'} · latest ${esc(date(f.lastSeen))}</p><span class="finding-status ${esc(f.status)}">${esc(states[f.status])}</span>${report.notes.reviewed.includes(f.id) ? '<span class="reviewed-label">Reviewed</span>' : ''}</div><span>${icon('arrow')}</span></button>`).join('') : '<p class="empty-state">No matching findings. Check the original evidence or include background events. Empty results don’t establish that the PC is healthy.</p>';
@@ -211,7 +218,7 @@ function renderTimeline() {
     if (item.marker) return `${heading}<div class="timeline-marker"><time>${esc(clock(item.time))}</time><strong>Reported problem time</strong></div>`;
     const e = item.event;
     return `${heading}<button class="timeline-row ${esc(e.outcome)}" data-event="${esc(e.eventKey)}"><time class="timeline-time">${esc(clock(e.time))}</time><span class="timeline-dot" aria-hidden="true"></span><span class="timeline-body"><strong>${esc(eventTitle(e))}</strong><span>${esc(e.provider)} · Event ${e.id}${e.structured.errorCode ? ` · ${esc(e.structured.errorCode)}` : ''}</span></span><span>${icon('arrow')}</span></button>`;
-  }).join('') || '<p class="empty-state">No failures or successes in this window. Include background events or review collection coverage.</p>';
+  }).join('') || `<p class="empty-state">${needsCollectionFirst() ? 'No diagnostic evidence was collected. Review Collection details and run the check again.' : 'No failures or successes in this window. Include background events or review collection coverage.'}</p>`;
   $('more-timeline').hidden = items.length <= timelineLimit;
 }
 function renderComparison() {
@@ -359,6 +366,11 @@ $('detail-content').addEventListener('change', event => { if (event.target.datas
 document.querySelector('.result-tabs').addEventListener('keydown', event => { if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return; event.preventDefault(); const keys = ['overview','timeline','changes']; const index = keys.indexOf(resultTab); const next = event.key === 'Home' ? keys[0] : event.key === 'End' ? keys.at(-1) : keys[(index+(event.key === 'ArrowRight' ? 1 : 2))%3]; setResultTab(next); $(`tab-${next}`).focus(); });
 document.addEventListener('click', async event => {
   const el = event.target.closest('button'); if (!el || el.disabled) return;
+  if (el.hasAttribute('data-collection')) {
+    const details = $('sources').closest('details'); details.open = true;
+    const firstSource = $('sources').querySelector('details'); if (firstSource) firstSource.open = true;
+    details.querySelector('summary').focus(); details.scrollIntoView({block:'start',behavior:'smooth'});
+  }
   if (el.dataset.view) setView(el.dataset.view);
   if (el.hasAttribute('data-health-changes')) { setView('investigation'); setResultTab('changes'); document.querySelector('.result-tabs').scrollIntoView({block:'start'}); }
   if (el.hasAttribute('data-health-sample')) replaceCurrent(async () => { await collect({mode:'general',problemDescription:'',hours:24},true); setView('health'); });

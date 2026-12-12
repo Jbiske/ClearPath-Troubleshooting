@@ -1,17 +1,28 @@
 {
   "name": "clearpath-windows-diagnostics",
+<<<<<<< HEAD
   "version": "0.8.0",
+=======
+  "version": "0.7.0",
+>>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
   "description": "A local Windows troubleshooting assistant",
   "author": "EventTrail",
   "main": "desktop/main.mjs",
   "private": true,
   "type": "module",
   "scripts": {
+    "prestart": "node scripts/build-collector.mjs",
     "start": "electron .",
+    "build:collector": "node scripts/build-collector.mjs",
     "test": "node --test",
     "test:ui": "node scripts/run-ui-smoke.mjs",
+<<<<<<< HEAD
     "build": "node scripts/build-desktop.mjs",
     "build:collector": "node scripts/build-collector.mjs"
+=======
+    "test:collector": "node scripts/check-collector.mjs",
+    "build": "node scripts/build-desktop.mjs"
+>>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
   },
   "build": {
     "appId": "local.clearpath.diagnostics",
@@ -27,6 +38,7 @@
     ],
     "extraResources": [
       {
+<<<<<<< HEAD
         "from": "scripts/collectors",
         "to": "collectors",
         "filter": [
@@ -39,6 +51,12 @@
         "filter": [
           "EventTrail.Collector.exe",
           "EventTrail.Collector.exe.config"
+=======
+        "from": "artifacts/collector/win-x64",
+        "to": "collector",
+        "filter": [
+          "EventTrail.Collector.exe"
+>>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
         ]
       }
     ],

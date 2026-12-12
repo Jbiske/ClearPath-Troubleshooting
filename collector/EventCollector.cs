@@ -1,0 +1,247 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Diagnostics.Eventing.Reader;
+using System.Globalization;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace EventTrail.Collector;
+
+internal sealed record EventSource(string ModuleId, string Name, string Log, string[] Providers, int[] Ids, int[] Levels);
+
+internal static class EventCollector
+{
+    internal const int EventLimit = 200;
+    internal const int MessageLimit = 32768;
+    internal const int XmlLimit = 65536;
+    internal const int FieldLimit = 16384;
+    internal static readonly TimeSpan SourceBudget = TimeSpan.FromSeconds(15);
+
+    internal static IReadOnlyList<EventSource> SourcesFor(string moduleId) => moduleId switch
+    {
+        "applications" => [
+            new(moduleId, "Application warnings and failures", "Application", [], [], [1, 2, 3]),
+            new(moduleId, "Application crash reporting", "Application", ["Windows Error Reporting"], [1001], []),
+            new(moduleId, "Installer outcomes", "Application", ["MsiInstaller"], [1033, 11707, 11708], [])
+        ],
+        "windows-update" => [
+            new(moduleId, "Windows Update system outcomes", "System", ["Microsoft-Windows-WindowsUpdateClient"], [19, 20, 21, 25, 31], []),
+            new(moduleId, "Windows Update operational failures", "Microsoft-Windows-WindowsUpdateClient/Operational", [], [], [1, 2, 3]),
+            new(moduleId, "Windows Update operational outcomes", "Microsoft-Windows-WindowsUpdateClient/Operational", ["Microsoft-Windows-WindowsUpdateClient"], [19, 20], [])
+        ],
+        "networking" => [
+            new(moduleId, "Wireless connection outcomes", "Microsoft-Windows-WLAN-AutoConfig/Operational", [], [8001, 8002, 8003, 11001, 11002], []),
+            new(moduleId, "DNS lookup timeouts", "System", ["Microsoft-Windows-DNS-Client"], [1014], []),
+            new(moduleId, "Network driver warnings", "System", ["Microsoft-Windows-TCPIP", "Microsoft-Windows-NDIS", "Netwtw*"], [], [1, 2, 3])
+        ],
+        "system" => [
+            new(moduleId, "System warnings and failures", "System", [], [], [1, 2, 3]),
+            new(moduleId, "Setup warnings and failures", "Setup", [], [], [1, 2, 3])
+        ],
+        _ => throw new ArgumentException("Choose a supported collector module.")
+    };
+
+    internal static void Collect(string moduleId, DateTimeOffset start, DateTimeOffset end, CollectorResult result)
+    {
+        foreach (var source in SourcesFor(moduleId)) CollectSource(source, start, end, result);
+    }
+
+    internal static bool NeedsManagedProviderFilter(EventSource source) => source.Providers.Any(provider => provider.EndsWith('*'));
+
+    internal static bool ProviderMatches(string provider, IReadOnlyList<string> patterns) => patterns.Count == 0 || patterns.Any(pattern =>
+        pattern.EndsWith('*')
+            ? provider.StartsWith(pattern[..^1], StringComparison.OrdinalIgnoreCase)
+            : string.Equals(provider, pattern, StringComparison.OrdinalIgnoreCase));
+
+    internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
+
+    internal static string BuildQuery(EventSource source, DateTimeOffset start, DateTimeOffset end)
+    {
+        var conditions = new List<string> { $"TimeCreated[@SystemTime >= '{Utc(start)}' and @SystemTime <= '{Utc(end)}']" };
+        if (source.Levels.Length > 0) conditions.Add("(" + string.Join(" or ", source.Levels.Select(level => $"Level={level}")) + ")");
+        if (source.Ids.Length > 0) conditions.Add("(" + string.Join(" or ", source.Ids.Select(id => $"EventID={id}")) + ")");
+        // Windows event XPath has no starts-with(). For wildcard sources, filter providers
+        // after reading the UTC/level query, and apply the 200-event cap only to matches.
+        if (source.Providers.Length > 0 && !NeedsManagedProviderFilter(source))
+            conditions.Add("(" + string.Join(" or ", source.Providers.Select(provider => $"Provider[@Name={XPathLiteral(provider)}]")) + ")");
+        return "*[System[" + string.Join(" and ", conditions) + "]]";
+    }
+
+    private static string XPathLiteral(string value)
+    {
+        if (!value.Contains('\'')) return "'" + value + "'";
+        if (!value.Contains('"')) return "\"" + value + "\"";
+        throw new ArgumentException("The configured provider cannot be represented safely in an event query.");
+    }
+
+    private static void CollectSource(EventSource source, DateTimeOffset start, DateTimeOffset end, CollectorResult result)
+    {
+        var coverage = new CoverageEntry
+        {
+            ModuleId = source.ModuleId, Name = source.Name, Log = source.Log, Limit = EventLimit,
+            Filter = new { providers = source.Providers, ids = source.Ids, levels = source.Levels }
+        };
+        result.Coverage.Add(coverage);
+        var elapsed = Stopwatch.StartNew();
+        var matchingRecords = 0;
+        var recordFailures = 0;
+        Exception? firstRecordFailure = null;
+        try
+        {
+            var query = new EventLogQuery(source.Log, PathType.LogName, BuildQuery(source, start, end)) { ReverseDirection = true };
+            using var reader = new EventLogReader(query);
+            while (matchingRecords < EventLimit)
+            {
+                var remaining = SourceBudget - elapsed.Elapsed;
+                if (remaining <= TimeSpan.Zero) throw new TimeoutException("The event source exceeded its 15-second collection budget. Matching events may be missing.");
+                // EvtNext must not outlive the source budget or receive a truncated
+                // zero-millisecond timeout when less than a millisecond remains.
+                using var record = reader.ReadEvent(remaining < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : remaining);
+                if (record is null)
+                {
+                    if (elapsed.Elapsed >= SourceBudget) throw new TimeoutException("The event source reached its 15-second collection budget before completing. Matching events may be missing.");
+                    break;
+                }
+                // A broad wildcard query can contain any number of unrelated events.
+                // Those records never consume the matching-event limit.
+                bool counted = false;
+                try
+                {
+                    if (NeedsManagedProviderFilter(source) && !ProviderMatches(record.ProviderName ?? "", source.Providers)) continue;
+                    matchingRecords++;
+                    counted = true;
+                    var item = Capture(record, source);
+                    result.Events.Add(item);
+                    coverage.Count++;
+                    if (item.ReadErrors.Count > 0)
+                    {
+                        recordFailures++;
+                        firstRecordFailure ??= new InvalidDataException(item.ReadErrors[0]);
+                    }
+                }
+                catch (Exception error)
+                {
+                    // For exact native queries, an unreadable record is still a returned
+                    // match. Retain prior records, label the missing record, and continue.
+                    if (!counted && !NeedsManagedProviderFilter(source)) matchingRecords++;
+                    recordFailures++;
+                    firstRecordFailure ??= error;
+                }
+            }
+            coverage.Capped = matchingRecords >= EventLimit;
+            if (recordFailures > 0)
+            {
+                coverage.Status = "partial";
+                coverage.Error = SourceError(firstRecordFailure!, coverage.Count, recordFailures);
+                coverage.Reason = $"{recordFailures} event record(s) had unreadable or incomplete fields. All {coverage.Count} retained events remain available.";
+            }
+        }
+        catch (Exception error)
+        {
+            var timedOut = IsSourceTimeout(error);
+            coverage.Capped = matchingRecords >= EventLimit;
+            coverage.Status = coverage.Count > 0 || timedOut ? "partial" : "unavailable";
+            coverage.Error = SourceError(error, coverage.Count, recordFailures);
+            coverage.Reason = timedOut
+                ? "Collection stopped at the source time budget. This is incomplete event coverage, regardless of how many matching events were retained."
+                : $"The event query did not complete. {coverage.Count} event(s) collected before the error remain available.";
+        }
+    }
+
+    private static CollectedEvent Capture(EventRecord record, EventSource source)
+    {
+        var created = record.TimeCreated ?? throw new InvalidDataException("An event record did not supply a timestamp.");
+        var item = new CollectedEvent
+        {
+            Id = record.Id, Provider = record.ProviderName ?? "", Log = record.LogName ?? source.Log,
+            Level = record.Level ?? 0, RecordId = record.RecordId ?? 0,
+            Time = Utc(new DateTimeOffset(created.ToUniversalTime())), ModuleId = source.ModuleId, SourceName = source.Name
+        };
+        try { item.ActivityId = record.ActivityId?.ToString("B") ?? ""; }
+        catch (Exception error) { item.ReadErrors.Add("Activity ID: " + Limit(error.Message, FieldLimit)); }
+        try { item.Message = Limit(record.FormatDescription() ?? "", MessageLimit, "message", item.TruncatedFields); }
+        catch (Exception error) { item.RenderError = Limit(error.Message, FieldLimit); }
+        try
+        {
+            var xml = record.ToXml();
+            item.Xml = Limit(xml, XmlLimit, "xml", item.TruncatedFields);
+            try
+            {
+                var parsed = ParseXml(xml, item.TruncatedFields);
+                item.Data = parsed.Data;
+                if (!string.IsNullOrEmpty(parsed.ActivityId)) item.ActivityId = parsed.ActivityId;
+            }
+            catch (Exception error) { item.ReadErrors.Add("Named XML fields: " + Limit(error.Message, FieldLimit)); }
+        }
+        catch (Exception error) { item.ReadErrors.Add("Original XML: " + Limit(error.Message, FieldLimit)); }
+        try
+        {
+            foreach (var property in record.Properties)
+                item.Properties.Add(Limit(PropertyText(property.Value), FieldLimit, "properties", item.TruncatedFields));
+        }
+        catch (Exception error) { item.ReadErrors.Add("Ordered properties: " + Limit(error.Message, FieldLimit)); }
+        return item;
+    }
+
+    private static string PropertyText(object? value) => value switch
+    {
+        null => "",
+        Array array => string.Join(" ", array.Cast<object?>().Select(element => Convert.ToString(element, CultureInfo.InvariantCulture) ?? "")),
+        _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? ""
+    };
+
+    internal sealed record XmlEvidence(Dictionary<string, string> Data, string ActivityId);
+
+    internal static XmlEvidence ParseXml(string xml, List<string> truncatedFields)
+    {
+        using var text = new StringReader(xml);
+        using var reader = XmlReader.Create(text, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 2 * 1024 * 1024,
+            MaxCharactersFromEntities = 1024
+        });
+        var document = XDocument.Load(reader, LoadOptions.None);
+        var root = document.Root;
+        if (root?.Name.LocalName != "Event") throw new InvalidDataException("The original XML is not a Windows event.");
+        var data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var index = 0;
+        foreach (var element in root.Elements().Where(element => element.Name.LocalName == "EventData")
+                     .SelectMany(element => element.Elements().Where(child => child.Name.LocalName == "Data")))
+        {
+            var name = element.Attribute("Name")?.Value ?? $"param{index + 1}";
+            data[name] = Limit(element.Value, FieldLimit, "data." + name, truncatedFields);
+            index++;
+        }
+        foreach (var element in root.Elements().Where(element => element.Name.LocalName == "UserData")
+                     .SelectMany(element => element.Descendants().Where(child => !child.HasElements)))
+            data[element.Name.LocalName] = Limit(element.Value, FieldLimit, "data." + element.Name.LocalName, truncatedFields);
+        var activity = root.Elements().FirstOrDefault(element => element.Name.LocalName == "System")?.Elements()
+            .FirstOrDefault(element => element.Name.LocalName == "Correlation")?.Attribute("ActivityID")?.Value ?? "";
+        return new(data, activity);
+    }
+
+    internal static string Limit(string value, int limit, string? field = null, List<string>? truncatedFields = null)
+    {
+        if (value.Length <= limit) return value;
+        if (field is not null && truncatedFields is not null && !truncatedFields.Contains(field)) truncatedFields.Add(field);
+        return value[..limit];
+    }
+
+    internal static bool IsSourceTimeout(Exception error) => error is TimeoutException
+        || error is Win32Exception { NativeErrorCode: 258 } || (error.HResult & 0xffff) == 258;
+
+    internal static CollectorError SourceError(Exception error, int retained, int failedRecords = 0)
+    {
+        var permission = error is UnauthorizedAccessException || error is Win32Exception { NativeErrorCode: 5 } || (error.HResult & 0xffff) == 5;
+        var timedOut = IsSourceTimeout(error);
+        return new()
+        {
+            Code = permission ? "permission-denied" : timedOut ? "source-timeout" : retained > 0 || failedRecords > 0 ? "source-partial" : "source-unavailable",
+            Message = permission ? "Permission denied. Use an account authorized to read this log."
+                : timedOut ? "This source exceeded its collection time budget; event coverage is incomplete."
+                : retained > 0 || failedRecords > 0 ? "Some event evidence could not be read. Retained events remain available."
+                : "The log or provider was unavailable or could not be read.",
+            Detail = Limit(error.Message, 4000), NativeCode = $"{error.GetType().Name}:0x{error.HResult:X8}"
+        };
+    }
+}
