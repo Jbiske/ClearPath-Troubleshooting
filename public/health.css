@@ -1,0 +1,153 @@
+/* Shared appearance refinements and the device health workspace. */
+::selection { background: var(--accent-soft); color: var(--ink); }
+body { background: var(--bg); }
+.sidebar { background: var(--bg); padding-top: 14px; }
+.brand { font-size: 22px; letter-spacing: -.8px; margin-bottom: 32px; }
+.brand-mark { width: 32px; height: 32px; border-radius: 9px; background: var(--primary); color: #fff; }
+.brand-mark svg { width: 23px; height: 23px; }
+.nav-item.active { background: var(--accent-soft); color: var(--accent); }
+.topbar { position: sticky; top: 0; z-index: 20; height: 56px; min-height: 56px; padding-top: 0; padding-bottom: 0; padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 22px); border: 0; background: var(--bg); -webkit-app-region: drag; user-select: none; }
+.topbar .page-context { display: inline-flex; align-items: center; gap: 9px; min-width: 0; color: var(--muted); }
+.page-context svg { width: 15px; height: 15px; color: var(--accent); }
+.topbar strong { color: var(--muted); font-weight: 500; white-space: nowrap; }
+.topbar button, .topbar a, .topbar select { -webkit-app-region: no-drag; }
+.brand { -webkit-app-region: drag; user-select: none; }
+.result-tabs { scroll-margin-top: 72px; }
+.private-pill { font-size: 11px; }
+main { max-width: 1160px; padding-top: 36px; }
+.page-heading .eyebrow { display: block; margin-bottom: 12px; font-size: 10px; letter-spacing: 1.7px; }
+.page-heading h1 { font-size: 33px; font-weight: 650; letter-spacing: -1px; }
+.page-heading p { max-width: 630px; line-height: 1.7; }
+.investigation-form { padding: 24px; border-radius: 12px; box-shadow: 0 3px 14px #00000008; }
+.mode-picker .mode-choice { border-color: var(--line); background: var(--surface); padding: 17px; }
+.mode-picker .mode-choice.active { background: var(--accent-soft); border-color: var(--primary-line); }
+.mode-choice.active .mode-symbol { background: var(--primary); color: #fff; }
+.mode-symbol { background: var(--surface-raised); color: var(--muted); }
+.mode-copy strong { font-size: 15px; }
+.button.primary { border-color: var(--primary-line); }
+.next-check { background: var(--surface); border-color: var(--line); border-left: 3px solid var(--primary-line); }
+.next-check h2 { font-size: 19px; font-weight: 600; }
+.supporting-facts { border-top-color: var(--line); }
+.finding-status.no-recovery-observed { color: var(--warning); background: var(--warning-soft); }
+.theme-control { display: grid; gap: 7px; margin-bottom: 23px; color: var(--muted); font-size: 11px; }
+.theme-control select { width: 100%; min-width: 0; padding: 7px 9px; font-size: 12px; background: var(--surface); border-color: var(--line); }
+.health-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; flex-wrap: wrap; }
+.health-heading .result-actions { padding-top: 28px; }
+.health-heading .page-heading { margin-bottom: 25px; }
+.device-banner { display: flex; align-items: center; gap: 17px; padding: 22px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); margin-bottom: 18px; }
+.device-symbol, .empty-symbol { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 52px; height: 52px; border-radius: 13px; background: var(--accent-soft); color: var(--accent); }
+.device-symbol svg, .empty-symbol svg { width: 27px; height: 27px; }
+.device-banner > div { min-width: 0; flex: 1; }
+.device-banner h2 { margin: 5px 0 4px; font-size: 20px; overflow-wrap: anywhere; }
+.device-banner p { margin: 0; color: var(--muted); font-size: 12px; }
+.device-banner .eyebrow { font-size: 9px; letter-spacing: 1.5px; }
+.snapshot-label { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.sample-banner { padding: 11px 15px; border-radius: 7px; color: var(--warning); background: var(--warning-soft); font-size: 12px; }
+.health-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 13px; }
+.health-metrics article { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; padding: 19px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.health-metrics .metric-label { font-size: 11px; color: var(--muted); font-weight: 600; }
+.health-metrics strong { display: block; margin: 11px 0 5px; font-size: 23px; font-weight: 650; letter-spacing: -.7px; overflow-wrap: anywhere; }
+.health-metrics article > span:not(.health-status):last-of-type { font-size: 11px; color: var(--muted); line-height: 1.6; }
+.health-metrics .health-status { margin-top: 14px; }
+.health-status { display: inline-block; width: fit-content; border-radius: 5px; padding: 3px 7px; font-size: 10px; font-weight: 600; line-height: 1.5; color: var(--muted); background: var(--surface-raised); }
+.health-status.reported { color: var(--success); background: var(--success-soft); }
+.health-status.review, .health-status.attention { color: var(--warning); background: var(--warning-soft); }
+.health-status.attention { border: 1px solid var(--warning-line); }
+.health-scope { margin: 16px 0 23px; color: var(--muted); font-size: 11px; line-height: 1.8; }
+.health-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 19px; align-items: start; }
+.health-panel { min-width: 0; padding: 22px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.health-panel-title { display: flex; align-items: center; gap: 10px; padding-bottom: 16px; margin-bottom: 15px; border-bottom: 1px solid var(--line); }
+.health-panel-title > span { display: inline-flex; color: var(--accent); }
+.health-panel-title h2 { font-size: 15px; margin: 0; }
+.health-panel > p, .health-item > p { font-size: 12px; }
+.health-item + .health-item { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.health-item-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.health-item-heading h3 { font-size: 13px; margin: 2px 0 12px; overflow-wrap: anywhere; }
+.battery-reading { display: flex; align-items: baseline; gap: 9px; margin: 3px 0 12px; }
+.battery-reading strong { font-size: 36px; line-height: 1.2; font-weight: 650; letter-spacing: -1.4px; }
+.battery-reading span { color: var(--muted); font-size: 12px; }
+.capacity-meter { appearance: none; display: block; width: 100%; height: 7px; border: 0; border-radius: 5px; background: var(--surface-raised); accent-color: var(--primary-line); margin-bottom: 19px; }
+.capacity-meter::-webkit-progress-bar { background: var(--surface-raised); border-radius: 5px; }
+.capacity-meter::-webkit-progress-value { background: var(--primary-line); border-radius: 5px; }
+.health-values { display: grid; gap: 12px; margin: 12px 0 17px; }
+.health-values > div { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 15px; font-size: 12px; }
+.health-values dt { color: var(--muted); }
+.health-values dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.hardware-values > div { grid-template-columns: 100px minmax(0,1fr); }
+.hardware-values dd { text-align: left; }
+.health-panel .health-footnote { color: var(--muted); font-size: 11px; line-height: 1.8; margin: 13px 0; }
+.health-provenance { border-top: 1px solid var(--line); margin: 15px 0 0; padding-top: 12px; font-size: 10px !important; color: var(--muted); overflow-wrap: anywhere; }
+.health-panel details { font-size: 12px; overflow-wrap: anywhere; }
+.health-panel details summary { font-size: 12px; }
+.health-finding { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; color: var(--ink); border-bottom: 1px solid var(--line); padding: 12px 0; }
+.health-finding > span { flex: 1; min-width: 0; }
+.health-finding strong { display: block; font-size: 12px; overflow-wrap: anywhere; }
+.health-finding span span { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; }
+.health-finding > svg { color: var(--muted); width: 15px; }
+.health-finding:hover strong { color: var(--accent); }
+.health-empty { padding: 45px 30px; border: 1px dashed var(--line); border-radius: 12px; text-align: center; background: var(--surface); }
+.health-empty .empty-symbol { margin-bottom: 19px; }
+.health-empty h2 { font-size: 24px; margin-bottom: 12px; }
+.health-empty p { max-width: 480px; margin: 0 auto 16px; color: var(--muted); line-height: 1.8; }
+.health-shortcut { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: -9px 0 23px; padding: 12px 15px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.health-shortcut > span { display: inline-flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; }
+.health-shortcut > span > svg { color: var(--accent); width: 16px; }
+.health-shortcut button { font-size: 12px; }
+.device-changes { padding: 22px; border: 1px solid var(--line); border-radius: 10px; margin: 0 0 27px; background: var(--surface); }
+.device-changes .eyebrow { font-size: 9px; }
+.device-changes h2 { font-size: 17px; margin: 5px 0 0; }
+.device-changes .section-heading { align-items: flex-start; }
+.table-scroll { overflow: auto; }
+.changes-table { border-collapse: collapse; width: 100%; font-size: 12px; table-layout: fixed; }
+.changes-table th, .changes-table td { padding: 13px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.changes-table thead th { font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); font-weight: 600; }
+.changes-table th:first-child { width: 40%; padding-left: 0; }
+.changes-table th strong { display: block; font-weight: 600; }
+.changes-table th span { display: block; margin-top: 5px; color: var(--muted); font-size: 10px; font-weight: 400; }
+.changes-table td:last-child { color: var(--accent); }
+.snapshot-scope { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.snapshot-scope summary { font-size: 12px; }
+.event-changes-heading { margin-bottom: 23px; }
+.event-changes-heading h2 { font-size: 18px; margin: 6px 0 12px; }
+.result-tabs .nav-count { margin-left: 6px; }
+:root { --hardware-battery: #78d9c9; --hardware-battery-soft: #193a35; --hardware-drive: #96bffc; --hardware-drive-soft: #20334b; --hardware-memory: #c9aff5; --hardware-memory-soft: #342c48; --hardware-pulse: #efb1c3; --hardware-pulse-soft: #3d2935; --hardware-device: #8fcbd3; --hardware-device-soft: #1c353e; }
+:root[data-theme=light] { --hardware-battery: #146e60; --hardware-battery-soft: #e1f2ec; --hardware-drive: #2a61a9; --hardware-drive-soft: #e6effc; --hardware-memory: #7145ac; --hardware-memory-soft: #eee6f9; --hardware-pulse: #a04465; --hardware-pulse-soft: #f9e6ee; --hardware-device: #286e7d; --hardware-device-soft: #e3f0f4; }
+.hardware-mark { --glyph-ink: var(--hardware-device); --glyph-soft: var(--hardware-device-soft); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 10px; background: var(--glyph-soft); color: var(--glyph-ink); }
+.hardware-mark svg { width: 21px; height: 21px; stroke-width: 1.7; }
+.mark-battery, .metric-battery { --glyph-ink: var(--hardware-battery); --glyph-soft: var(--hardware-battery-soft); }
+.mark-drive, .metric-drive { --glyph-ink: var(--hardware-drive); --glyph-soft: var(--hardware-drive-soft); }
+.mark-memory, .metric-memory { --glyph-ink: var(--hardware-memory); --glyph-soft: var(--hardware-memory-soft); }
+.mark-pulse, .metric-pulse { --glyph-ink: var(--hardware-pulse); --glyph-soft: var(--hardware-pulse-soft); }
+.health-panel-title > .hardware-mark { color: var(--glyph-ink); }
+.metric-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 34px; }
+.metric-heading .metric-label { flex: 1; min-width: 0; line-height: 1.5; }
+.metric-heading .hardware-mark { width: 34px; height: 34px; border-radius: 10px; }
+.health-metrics .health-metric { background: radial-gradient(ellipse at 100% 0, color-mix(in srgb, var(--glyph-soft) 55%, transparent), transparent 75%), var(--surface); }
+.health-metrics .metric-caption { font-size: 11px; line-height: 1.7; color: var(--muted); }
+.health-metrics .health-status { margin-top: auto; }
+.health-metrics .metric-caption { margin-bottom: 14px; }
+.health-panel-title { gap: 12px; padding-bottom: 15px; }
+.health-item-heading h3 { display: flex; align-items: center; gap: 8px; }
+.health-item-heading h3 > .hardware-mark { width: 26px; height: 26px; border-radius: 7px; }
+.health-item-heading h3 > .hardware-mark svg { width: 16px; height: 16px; }
+.health-values .reading-label { display: inline-flex; align-items: flex-start; gap: 8px; }
+.reading-label svg { width: 15px; height: 15px; flex-shrink: 0; margin-top: 2px; color: var(--hardware-device); }
+.panel-battery .reading-label svg { color: var(--hardware-battery); }
+.panel-drive .reading-label svg { color: var(--hardware-drive); }
+.hardware-values > div { grid-template-columns: 118px minmax(0,1fr); }
+.device-os { display: flex; align-items: center; gap: 7px; }
+.device-os svg { width: 13px; height: 13px; color: var(--hardware-drive); flex-shrink: 0; }
+.manufacturer-mark { width: 58px; height: 58px; border-radius: 16px; color: var(--hardware-drive); background: var(--hardware-drive-soft); }
+.manufacturer-mark > span { display: inline-flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 750; letter-spacing: -.7px; }
+.vendor-dell > span { width: 42px; height: 42px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 11px; letter-spacing: -.5px; }
+.vendor-hp > span { width: 40px; height: 40px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 25px; font-style: italic; font-weight: 600; padding-right: 2px; }
+.vendor-lenovo { color: var(--hardware-pulse); background: var(--hardware-pulse-soft); }
+.vendor-lenovo > span { font-size: 12px; }
+.vendor-acer { color: var(--hardware-battery); background: var(--hardware-battery-soft); }
+.vendor-acer > span { font-size: 20px; font-style: italic; }
+@media (max-width: 700px) { body { padding-top: 56px; } .topbar { position: fixed; left: 0; right: 0; top: 0; } .sidebar { padding-top: 13px; } }
+@media (max-width: 1100px) { .health-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } .health-heading .result-actions { padding-top: 0; margin-bottom: 22px; } }
+@media (max-width: 900px) { main { padding-top: 27px; } .page-heading h1 { font-size: 28px; } .page-heading .eyebrow { margin-bottom: 8px; } .health-grid { grid-template-columns: 1fr; } .snapshot-label { display: none; } .brand { font-size: 18px; } .brand-mark { width: 27px; height: 27px; } .health-metrics article { padding: 16px; } }
+@media (max-width: 700px) { .sidebar { flex-wrap: wrap; } .sidebar nav { flex-wrap: wrap; } .health-panel { padding: 18px; } .device-banner { padding: 18px; } .device-banner h2 { font-size: 17px; } .device-banner p { font-size: 11px; } .health-heading .page-heading { margin-bottom: 18px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; } }
+@media (forced-colors: active) { .health-status, .brand-mark, .capacity-meter { border: 1px solid CanvasText; } }

@@ -1,6 +1,6 @@
 {
   "name": "clearpath-windows-diagnostics",
-  "version": "0.5.1",
+  "version": "0.8.0",
   "description": "A local Windows troubleshooting assistant",
   "author": "EventTrail",
   "main": "desktop/main.mjs",
@@ -10,17 +10,55 @@
     "start": "electron .",
     "test": "node --test",
     "test:ui": "node scripts/run-ui-smoke.mjs",
-    "build": "node scripts/build-desktop.mjs"
+    "build": "node scripts/build-desktop.mjs",
+    "build:collector": "node scripts/build-collector.mjs"
   },
   "build": {
     "appId": "local.clearpath.diagnostics",
     "productName": "EventTrail",
-    "directories": { "output": "release-desktop" },
-    "files": ["desktop/**", "lib/**", "public/**", "package.json"],
-    "extraResources": [{ "from": "scripts/collectors", "to": "collectors", "filter": ["*.ps1"] }],
-    "win": { "icon": "assets/clearpath.ico", "signExecutable": false, "requestedExecutionLevel": "asInvoker" },
-    "portable": { "artifactName": "EventTrail-${version}-Portable.exe" },
-    "nsis": { "artifactName": "EventTrail-${version}-Setup.exe", "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "createStartMenuShortcut": true, "deleteAppDataOnUninstall": false }
+    "directories": {
+      "output": "release-desktop"
+    },
+    "files": [
+      "desktop/**",
+      "lib/**",
+      "public/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "scripts/collectors",
+        "to": "collectors",
+        "filter": [
+          "*.ps1"
+        ]
+      },
+      {
+        "from": "collector/bin",
+        "to": "native",
+        "filter": [
+          "EventTrail.Collector.exe",
+          "EventTrail.Collector.exe.config"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "assets/clearpath.ico",
+      "signExecutable": false,
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "portable": {
+      "artifactName": "EventTrail-${version}-Portable.exe"
+    },
+    "nsis": {
+      "artifactName": "EventTrail-${version}-Setup.exe",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false
+    }
   },
   "engines": {
     "node": ">=20"

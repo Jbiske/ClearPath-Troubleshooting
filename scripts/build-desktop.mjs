@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { buildCollector } from './build-collector.mjs';
+await buildCollector();
 const root = fileURLToPath(new URL('../',import.meta.url));
 // Fast compression keeps a prototype build practical; callers may override it.
 const child = spawn(process.execPath,[fileURLToPath(new URL('../node_modules/electron-builder/cli.js',import.meta.url)),'--win','portable','nsis','--x64','--publish','never'],{

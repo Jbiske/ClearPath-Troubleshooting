@@ -1,14 +1,26 @@
-# EventTrail Desktop · 0.5
+# EventTrail Desktop - 0.8.0
 
-A local Windows troubleshooting assistant with a simpler dark purple interface. Run a general check or describe a specific problem, follow the event timeline, choose a manual next check, and compare another collection with the preserved evidence.
+A local Windows troubleshooting assistant with a charcoal and teal interface, light/dark/system appearance, and device health snapshots. Run a general check or describe a specific problem, follow the event timeline, choose a manual next check, and compare another collection with the preserved evidence.
 
 ## Run it
 
-- `release-desktop/EventTrail-0.5.1-Portable.exe`: Windows x64 executable; no installation required.
-- `release-desktop/EventTrail-0.5.1-Setup.exe`: per-user installer with shortcuts.
+- `release-desktop/EventTrail-0.8.0-Portable.exe`: Windows x64 executable; no installation required.
+- `release-desktop/EventTrail-0.8.0-Setup.exe`: per-user installer with shortcuts.
 - `Start-EventTrail.cmd`: opens the unpacked desktop build when available, otherwise the development app. The earlier `Start-Clearpath.cmd` forwards to it.
 
 Packaged builds include the runtime and collectors. They need no browser, Node installation, server, account, or AI API key. Executables are unsigned. Windows PowerShell 5.1 and permission to read the selected sources are required for live collection; the app does not elevate or bypass execution policy.
+
+## Performance: why is this PC slow?
+
+Open **Performance**, then **Run Performance Check**. The native C# collector observes CPU and disk activity over four one-second intervals, then reads memory, kernel uptime, restart indicators, system-drive capacity, startup entries, recent update outcomes, supported storage health and a bounded current-user Temp estimate. Progress and cancellation are available. Findings use Healthy, Attention recommended, Needs investigation and Unavailable. Healthy is scoped to an observed component reading; it never certifies the PC. Priority findings appear first, with other checked areas expandable.
+
+Use **Review cleanup** for a fresh list of eligible files. Only `.tmp`, `.temp` and `.log` files beneath the current user's standard LocalAppData/Temp root are allowlisted. Creation, modification and access times must all be older than seven days. Protected attributes, reparse points, hard links, locked or unreadable files, scripts, executables, documents and other types are excluded. Every file is revalidated by identity, timestamps, size, path and attributes before handle-based deletion. A separate Windows confirmation is required. Changed files are skipped. Downloads, Documents, browser profiles and Windows directories are never cleanup roots. Verified deleted file bytes and observed volume free-space change are reported separately because concurrent activity affects actual space reclaimed.
+
+Approved actions open **Startup Apps**, **Windows Update**, or **Task Manager**, or display a restart checklist. EventTrail never disables startup entries, terminates processes, runs supplied scripts or performs/schedules a restart. No elevation is requested.
+
+Use **Check Again** to retain up to three previous observations and compare readings under potentially different workload/power conditions. Save retains measurements and up to 100 action outcomes in a separate atomic history, `%APPDATA%/Clearpath/performance.json` (10 checks / 8 MB), displayed under **Saved**. Existing investigations remain in their original file and schema. **Share / export** reuses the review/redaction controls for performance reports. Process command lines and startup command values are not collected.
+
+This checkout previously used PowerShell collectors only. Version 0.8 adds a separate C#/.NET Framework 4.8 collector under `collector/`; it preserves the existing investigation architecture. Windows x64 with .NET Framework 4.8 is required; no .NET SDK, NuGet packages, cloud service or API key is needed at runtime. See [Performance design, rules, files and validation](docs/performance.md).
 
 ## Investigation workflow
 
@@ -17,10 +29,24 @@ Packaged builds include the runtime and collectors. They need no browser, Node i
 3. Click **Scan this PC** or **Investigate problem**. Real source progress appears. **Cancel** stops the active PowerShell process and further modules; evidence from completed modules remains available. Closing the app cancels collection too.
 4. Results lead with one next check and up to three supporting findings. **Findings** shows concise grouped issues; **Timeline** orders failures and successes around the reported problem time. Background events are optional. Readable symptom fields precede expandable original evidence, XML, and configuration details. Limited coverage stays visible above the collapsed **Collection details**.
 5. Mark findings reviewed or steps tried, then **Save** to retain evidence and notes. The save indicator tracks changes; replacing unsaved work offers save, continue without saving, or keep editing. Closing with unsaved work offers keep editing or discard and close. **Saved** opens previous investigations.
-6. **Check again** collects a fresh lookback ending now, retains up to three complete independent earlier runs, and opens **Changes**. Comparisons distinguish new, recurring, and not-observed finding groups, including shared historical event counts and differences in source coverage/window duration. Not observed never means fixed. A historical incident is intentionally not reused for the fresh check. Sample investigations rerun with sample evidence only.
+6. **Check again** collects a fresh lookback ending now, retains up to three complete independent earlier runs, and opens **What changed**. Comparisons distinguish new, recurring, and not-observed finding groups, including shared historical event counts and differences in source coverage/window duration. Not observed never means fixed. A historical incident is intentionally not reused for the fresh check. Sample investigations rerun with sample evidence only.
 7. **Share / export** opens a preview. The sharing summary omits raw logs and offers default redaction for device/user names, paths, IPs, and network names. Review the best-effort preview. **Full evidence report** is explicitly unredacted and includes current and retained earlier evidence. Both use the native Save As dialog.
 
 General check and Specific problem are always visible at the top of the form. New investigation resets to the default general check. No findings does not certify device health. **Try a sample** explicitly loads illustrative data; startup does not simulate a scan.
+
+## Window and hardware appearance
+
+The Windows title bar is integrated into the app header, with native minimize, maximize, close, resizing and snap controls. The header and caption buttons follow light, dark and system appearance, with a reserved control area and a draggable header/brand. Health summary cards, panels and individual hardware readings have matching vector icons. Supported manufacturers have local text badges; unknown manufacturers use a laptop icon. All artwork is bundled locally.
+
+## Device health and what changed
+
+Open **Device health** after a general scan, or use **Scan this PC** from the empty dashboard. Health is collected with the System source; focused scans can select System under Collection options. **Refresh health** runs a fresh general check and retains the current investigation as its baseline. Save from either view to preserve readings. Appearance is selected in the sidebar and remembered on this PC.
+
+Battery capacity retained is full-charge capacity divided by design capacity, separate from current charge. Below 80% is flagged for review and below 60% for closer attention. Multiple batteries remain separate; absent batteries and missing readings are explicitly labeled. If battery firmware WMI is incomplete, a Windows battery report is generated in a unique temporary XML file, parsed, then removed. The report process has a ten-second limit. Storage status comes from Windows; detailed counters can require permissions or be unsupported. No elevation is requested. Measurements describe collection time, including when the event window targets an earlier incident.
+
+**What changed** compares the latest run with the immediately preceding retained run on the same identified device: hardware specifications, BIOS/Windows build (including revision), battery capacity, drive observations, free space, network drivers, IP, gateway and DNS configuration. Source failures and missing values are availability differences, not asserted hardware removal. Item/array ordering and transient sensor values do not produce differences. Battery changes under one percentage point and free-space changes under 1 GB are omitted. Measurements can fluctuate; no change establishes the cause of a problem. Older investigations remain readable with unavailable health values until new scans provide a baseline.
+
+**Try a sample** includes illustrative health data. Its first repeat demonstrates BIOS, Windows build, driver, DNS and free-space changes. **Check sample again** never reads this PC. Full evidence exports include hardware snapshots and differences; sharing summaries continue to omit raw snapshots.
 
 ## Collectors and analysis
 
@@ -29,7 +55,7 @@ General check and Specific problem are always visible at the top of the form. Ne
 | Applications | Application Critical/Error/Warning events; Windows Error Reporting 1001; Windows Installer 1033, 11707, 11708 including outcomes |
 | Windows Update | WindowsUpdateClient System events 19, 20, 21, 25, 31; operational warnings/errors; operational installation success/failure 19/20 |
 | Networking | WLAN operational connection/association/disconnection events 8001, 8002, 8003, 11001, 11002; System DNS timeout 1014; selected TCPIP/NDIS/Netwtw driver warnings; current adapters, IP/DNS configuration, and connection profiles |
-| System context | System and Setup Critical/Error/Warning events, including shutdown/service context |
+| System & device health | System and Setup events; hardware/OS/BIOS inventory; battery capacity and cycles; fixed-volume free space; physical-disk health and available reliability counters |
 
 Collection uses an absolute UTC window anchored at scan start, fixed PowerShell files, and validated arguments. The description is never passed to PowerShell. No active connectivity probes, cache deletion, downloads, configuration changes, or repairs run.
 
@@ -46,6 +72,8 @@ Time correlation links matching crash/report events or components within five mi
 - `lib/modules.mjs`: collector descriptors, deterministic selection, request validation.
 - `lib/investigation.mjs`: schema-v2 sessions, incident windows, notes, history, bounded nonrecursive detailed earlier runs.
 - `lib/comparison.mjs`: finding comparisons, overlapping-event counts, source/window qualifications.
+- `lib/health.mjs`: hardware readings, battery capacity, and identity-aware snapshot comparison.
+- `public/health.js`: device dashboard and snapshot difference views.
 - `scripts/collectors/`: independently runnable modules and shared event/snapshot capture helpers.
 - `lib/collector-runner.mjs` and `lib/collect-investigation.mjs`: bounded PowerShell execution, cancellation, module progress, partial results, source errors.
 - `lib/normalize.mjs`, `lib/correlate.mjs`, `lib/analysis.mjs`, `lib/explanations.mjs`: structured symptoms, deduplication, recovery, correlation, conservative summaries.
@@ -70,13 +98,14 @@ Saving writes atomically to `%APPDATA%/Clearpath/investigations.json`, limited t
 
 ```powershell
 npm ci
+npm run build:collector
 npm start
 npm test
 npm run test:ui
 npm run build
 ```
 
-Use Node 20 or newer. If dependencies were installed with scripts disabled, run `node node_modules/electron/install.js` before `npm start`. Builds produce portable and NSIS Windows x64 artifacts, bundling `scripts/collectors/*.ps1` under `resources/collectors`. To regenerate the icon, run `powershell -NoProfile -File scripts/create-icon.ps1`.
+Use Node 20 or newer. If dependencies were installed with scripts disabled, run `node node_modules/electron/install.js` before `npm start`. Builds compile and bundle the C# collector under `resources/native` and produce portable and NSIS Windows x64 artifacts, bundling `scripts/collectors/*.ps1` under `resources/collectors`. To regenerate the icon, run `powershell -NoProfile -File scripts/create-icon.ps1`.
 
 Unit tests exercise recurring variable crashes, provider identity, noisy events, success/recovery ordering and identities, different subsequent error codes, partial collection, cancellation, malformed results, time/component correlations, session history, argument/IPC payload policies, and complete exports. Windows-specific checks and the validation record are in [docs/windows-validation.md](docs/windows-validation.md).
 

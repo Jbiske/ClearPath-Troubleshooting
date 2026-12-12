@@ -1,6 +1,49 @@
-# Windows validation · EventTrail 0.5
+# Windows validation - EventTrail 0.8.0
 
-## EventTrail 0.5 checks
+## EventTrail 0.8 Performance validation
+
+December 12, 2026: all 92 Node test cases passed on Windows, with no skips. The native test executable reported 19 passed / 0 failed sub-checks, including CPU normalization, permission-denied files, locked files, changed metadata, handle-based deletion, hard links, path traversal, alternate streams, junction traversal/execution rejection, cancellation and preservation of last-access metadata. Deletion tests operated only on a generated owned fixture container; no real user temporary files were deleted.
+
+All 68 isolated UI checks passed, preserving the earlier investigation regressions and adding Performance navigation/progress, ranked diagnostic cards, cleanup preview cancellation, declined/accepted confirmation contracts, outcomes, saving, reopening, export redaction, comparisons and compact layouts. The confirmation is stubbed in UI automation; native Windows confirmation and actual interactive tool launches remain manual validation.
+
+The C#/.NET Framework 4.8 collector compiled successfully; all six existing PowerShell collectors passed the Windows parser. Real native observations and a non-deleting current-user Temp preview completed on this laptop. Known identity redaction and same-device follow-up comparisons were checked. Unsupported counters and multiple processor groups remain explicitly qualified. Broader managed-policy, localized-counter and storage-provider compatibility still requires authorized Windows devices.
+
+Portable and NSIS 0.8.0 builds completed. All 37 packaged production source files, both native executable/config resources and six PowerShell collectors were checked against the workspace. The native test executable is excluded from release resources. The initial NSIS generation encountered a transient Windows spawn UNKNOWN; a later build succeeded without changing application-control policy.
+
+See [Performance design, file inventory, safety contract and remaining validation](performance.md).
+## EventTrail 0.6.2 drawer close fix
+
+December 5, 2026: 57 isolated UI checks passed. Event/finding drawers now reserve the native title-bar height and keep their close header visible when scrolled. Dialog controls explicitly opt out of window dragging, other dialogs reserve caption space, and long evidence identifiers wrap within the drawer. Regression checks cover the native caption boundary, visible hit target, closing back to Evidence, 840 x 640 windows, 125% zoom and a scrolled finding. Desktop and compact screenshots were visually reviewed.
+
+## EventTrail 0.6.1 appearance checks
+
+December 5, 2026: 74 automated tests and 52 isolated UI checks passed after integrating the Windows title bar and adding hardware artwork. The UI harness now uses the production window-frame configuration. It verifies a draggable header without a divider, matching renderer/native light and dark surfaces, available native caption control space, decorative hardware icons, compact layouts, and existing investigation workflows. Light/dark health screenshots were visually reviewed. Native buttons remain supplied by Windows; the existing unsaved-close behavior is retained.
+
+## EventTrail 0.6 checks
+
+Validation on December 5, 2026: all 74 automated tests and 49 isolated UI checks passed. Windows PowerShell provider fixtures validate identity-based joins for two batteries with reordered capacity/cycle records, relative units, unknown zero cycles, full-disk free space, missing graphics, unavailable storage counters, and Windows build revision. All collector scripts passed the Windows PowerShell parser.
+
+Screenshot review covered light/dark start screens, both health themes, original evidence, sharing, timelines, hardware/configuration changes, and 840-pixel health/change layouts. Theme preferences persist in the isolated profile. The health dashboard's sample refresh stays sample-only, saves health evidence, retains a comparison baseline, and honors unsaved-work cancellation. No horizontal overflow was observed at 1400, 1000 or 840 pixels; the primary general scan action remains visible at 840 x 640.
+
+Two consecutive read-only live System scans completed in about 13 seconds total. Inventory, battery, storage space and physical-disk sources were readable. The host's battery design-capacity WMI provider failed; the bounded Windows battery-report fallback recovered capacity and cycle readings, and no generated temporary reports remained. Storage reliability counters were unavailable and retained as unknown while Windows drive status remained visible. The two runs produced no spurious hardware/configuration differences. These are observations of one device, not a hardware compatibility guarantee.
+
+Portable and NSIS Windows x64 0.6.0 builds completed. The production renderer/preload was exercised by the isolated UI harness; native installer execution, Save As and unsaved-close dialogs remain manual checks. Packaged collectors and app sources are checked against the workspace before delivery.
+
+| New check | Expected result |
+| --- | --- |
+| Device health before collection | Empty state with scan action and sample exploration; no invented readings |
+| General scan / focused scan with System | Device, battery, physical-disk and volume snapshots with collection timestamps |
+| Battery absent / capacity unavailable | Not applicable and Unknown remain distinct; zero or invalid capacities never imply health |
+| Firmware provider incomplete | Battery-report fallback is bounded to ten seconds, XML parsed safely, temporary report removed |
+| Storage counters unavailable | Windows drive status remains visible; missing wear, temperature and errors stay unknown |
+| Save and reopen health | Original snapshot values and timestamps preserved |
+| What changed after another scan | Before/after hardware, BIOS, Windows revision, capacity, storage and network configuration |
+| Missing source between runs | Availability difference; no assertion that hardware was removed |
+| Different device or sample/live evidence | Hardware comparison unavailable |
+| First sample repeat | Illustrative BIOS, OS build, driver, DNS and free-space differences |
+| Dark / light / system | Appearance switches without replacing the investigation and is remembered locally |
+
+## Earlier EventTrail 0.5 checks
 
 Version 0.5.1 makes **General check** the visible default with **Scan this PC**, and shows **Specific problem** beside it. Verify that a fresh scan needs no description and includes all four sources. Switching from a specific incident back to General check must drop the hidden description, incident timestamp, and earlier custom source selection. New investigation resets to general mode and 24 hours. The primary scan action should fit without scrolling at the minimum 840×640 window size. The isolated UI suite now covers these paths in addition to the earlier workflow.
 

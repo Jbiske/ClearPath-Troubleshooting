@@ -15,14 +15,18 @@ foreach ($size in @(16,32,48,64,128,256)) {
     $rounded.AddArc(($size-$radius),($size-$radius),$radius,$radius,0,90)
     $rounded.AddArc(0,($size-$radius),$radius,$radius,90,90)
     $rounded.CloseFigure()
-    $fill = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(126,76,204))
+    $fill = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(15,118,110))
     $graphic.FillPath($fill,$rounded)
-    $pen = New-Object Drawing.Pen([Drawing.Color]::FromArgb(246,236,255),($size * 0.095))
+    $pen = New-Object Drawing.Pen([Drawing.Color]::FromArgb(240,253,250),($size * 0.078125))
     $pen.StartCap = [Drawing.Drawing2D.LineCap]::Round
     $pen.EndCap = [Drawing.Drawing2D.LineCap]::Round
     $pen.LineJoin = [Drawing.Drawing2D.LineJoin]::Round
-    $points = [Drawing.PointF[]]@([Drawing.PointF]::new(($size*.28),($size*.54)),[Drawing.PointF]::new(($size*.44),($size*.69)),[Drawing.PointF]::new(($size*.74),($size*.32)))
+    $points = [Drawing.PointF[]]@([Drawing.PointF]::new(($size*15/64),($size*46/64)),[Drawing.PointF]::new(($size*29/64),($size*46/64)),[Drawing.PointF]::new(($size*29/64),($size*32/64)),[Drawing.PointF]::new(($size*42/64),($size*32/64)),[Drawing.PointF]::new(($size*42/64),($size*18/64)),[Drawing.PointF]::new(($size*49/64),($size*18/64)))
     $graphic.DrawLines($pen,$points)
+    $node = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(240,253,250))
+    $graphic.FillEllipse($node,($size*10/64),($size*41/64),($size*10/64),($size*10/64))
+    $graphic.FillEllipse($node,($size*44/64),($size*13/64),($size*10/64),($size*10/64))
+    $node.Dispose()
     $memory = New-Object IO.MemoryStream
     $bitmap.Save($memory,[Drawing.Imaging.ImageFormat]::Png)
     $images += [pscustomobject]@{Size=$size; Bytes=$memory.ToArray()}

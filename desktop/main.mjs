@@ -8,10 +8,13 @@ import { selectModules, validateRequest } from '../lib/modules.mjs';
 import { recordAction } from '../lib/investigation.mjs';
 import { migrateLegacyReport } from '../lib/analyze.mjs';
 import { allowedReference, validateSavedScans, validateExport } from '../lib/desktop-policy.mjs';
+import { windowFrame, updateWindowAppearance } from './window-style.mjs';
+import { createPerformanceService } from '../lib/performance-service.mjs';
+import { spawn } from 'node:child_process';
 const root = fileURLToPath(new URL('../',import.meta.url));
 const entry = path.join(root,'public','index.html');
 const entryUrl = pathToFileURL(entry).href;
-let win, scanController;
+let win, scanController, performanceService;
 let storageQueue = Promise.resolve();
 const sessions = new Map();
 let savedSessions = [];
@@ -31,8 +34,31 @@ function handle(channel, callback) {
   });
 }
 async function start() {
-  nativeTheme.themeSource = 'dark';
+  nativeTheme.themeSource = 'system';
   const scanFile = path.join(app.getPath('userData'),'investigations.json');
+  const performanceFile=path.join(app.getPath('userData'),'performance.json');
+  let performanceStorageQueue=Promise.resolve();
+  performanceService=createPerformanceService({
+    executable:app.isPackaged?path.join(process.resourcesPath,'native','EventTrail.Collector.exe'):path.join(root,'collector','bin','EventTrail.Collector.exe'),
+    tempRoot:path.join(process.env.LOCALAPPDATA || path.join(app.getPath('home'),'AppData','Local'),'Temp'),
+    onProgress:stage=>{if(win && !win.webContents.isDestroyed())win.webContents.send('clearpath:performance-progress',stage);},
+    loadHistory:async()=>{await performanceStorageQueue;try{return JSON.parse(await readFile(performanceFile,'utf8'));}catch(error){if(error.code==='ENOENT')return [];throw new Error('Saved performance checks could not be read. Existing data is preserved.');}},
+    saveHistory:async next=>{const task=performanceStorageQueue.then(async()=>{await mkdir(path.dirname(performanceFile),{recursive:true});await writeFile(`${performanceFile}.tmp`,JSON.stringify(next),'utf8');await rename(`${performanceFile}.tmp`,performanceFile);});performanceStorageQueue=task.catch(()=>{});await task;},
+    confirmCleanup:async({count,bytes})=>{const response=await dialog.showMessageBox(win,{type:'warning',title:'Delete reviewed temporary files?',message:`Permanently delete ${count} reviewed file(s)?`,detail:`Up to ${(bytes/1048576).toFixed(1)} MB of current-user temporary files. Only approved files older than seven days are considered. Each file is revalidated; changed, locked and protected files are skipped. This cannot be undone.`,buttons:['Cancel','Delete reviewed files'],defaultId:0,cancelId:0,noLink:true});return response.response===1;},
+    openAction:async operation=>{
+      if(process.platform!=='win32')throw new Error('This action requires Windows.');
+      if(operation==='startup.open')return shell.openExternal('ms-settings:startupapps');
+      if(operation==='updates.open')return shell.openExternal('ms-settings:windowsupdate');
+      if(operation==='task-manager.open')return new Promise((resolve,reject)=>{const child=spawn(path.join(process.env.SystemRoot || 'C:\\Windows','System32','Taskmgr.exe'),[],{stdio:'ignore',windowsHide:false,shell:false});child.once('error',()=>reject(new Error('Task Manager could not be opened with the current permissions.')));child.once('spawn',()=>{child.unref();resolve();});});
+      throw new Error('Unsupported Windows tool.');
+    }
+  });
+  handle('performance-scan',request=>{if(scanController)throw new Error('Wait for the investigation collection to finish.');return performanceService.scan(request);});
+  handle('performance-action',request=>{if(scanController)throw new Error('Wait for the investigation collection to finish.');return performanceService.action(request);});
+  handle('performance-cancel',()=>performanceService.cancel());
+  handle('performance-history',()=>performanceService.history());
+  handle('performance-save',id=>performanceService.save(id));
+  handle('performance-open',id=>performanceService.open(id));
   async function loadHistory() {
     await storageQueue;
     if (historyLoaded) return savedSessions;
@@ -54,6 +80,12 @@ async function start() {
   }
   const remember=session=>{sessions.set(session.id,session);if(sessions.size>20)sessions.delete(sessions.keys().next().value);return session;};
   handle('session', () => ({liveAvailable:process.platform === 'win32',version:app.getVersion()}));
+  handle('theme', theme => {
+    if (!['system','dark','light'].includes(theme)) throw new Error('Choose a supported appearance.');
+    nativeTheme.themeSource = theme;
+    updateWindowAppearance(win,nativeTheme.shouldUseDarkColors);
+    return {theme};
+  });
   handle('plan', request => selectModules(request));
   handle('demo', input => {
     const request=validateRequest(input);
@@ -64,7 +96,7 @@ async function start() {
   });
   handle('investigate', async input => {
     const request=validateRequest(input);
-    if (scanController) throw new Error('A scan is already running.');
+    if (scanController || performanceService.busy) throw new Error('A diagnostic operation is already running.');
     const previous=request.sessionId ? sessions.get(request.sessionId) : undefined;
     if(request.sessionId && !previous) throw new Error('Open the saved investigation before rerunning it.');
     scanController = new AbortController();
@@ -85,9 +117,10 @@ async function start() {
     catch { throw new Error('The report could not be written to this location. Try another folder.'); }
   });
   handle('reference', async url => { if (!allowedReference(url)) throw new Error('Only Microsoft troubleshooting references can be opened.'); await shell.openExternal(url); });
-  win = new BrowserWindow({width:1400,height:980,minWidth:840,minHeight:640,title:'EventTrail',backgroundColor:'#121018',show:false,autoHideMenuBar:true,icon:path.join(root,'public','app-icon.png'),webPreferences:{preload:path.join(root,'desktop','preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
+  win = new BrowserWindow({width:1400,height:980,minWidth:840,minHeight:640,title:'EventTrail',...windowFrame(nativeTheme.shouldUseDarkColors),show:false,autoHideMenuBar:true,icon:path.join(root,'public','app-icon.png'),webPreferences:{preload:path.join(root,'desktop','preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
+  nativeTheme.on('updated',() => updateWindowAppearance(win,nativeTheme.shouldUseDarkColors));
   win.webContents.on('will-prevent-unload', event => {
-    const choice=dialog.showMessageBoxSync(win,{type:'question',title:'Unsaved investigation',message:'Keep this investigation open?',detail:'The latest evidence or notes have not been saved. Keep editing to save them on this PC.',buttons:['Keep editing','Discard and close'],defaultId:0,cancelId:0,noLink:true});
+    const choice=dialog.showMessageBoxSync(win,{type:'question',title:'Unsaved diagnostic work',message:'Keep this work open?',detail:'The latest readings, evidence, action outcomes or notes have not been saved. Keep editing to save them on this PC.',buttons:['Keep editing','Discard and close'],defaultId:0,cancelId:0,noLink:true});
     if (choice===1) event.preventDefault();
   });
   win.webContents.session.setPermissionRequestHandler((_webContents,_permission,callback) => callback(false));
@@ -101,8 +134,8 @@ async function start() {
     {label:'Help',submenu:[{label:'About EventTrail',click:() => dialog.showMessageBox(win,{type:'info',title:'About EventTrail',message:`EventTrail ${app.getVersion()}`,detail:'Local Windows troubleshooting. Follow event timelines, compare investigations, and choose your next check.'})}]}
   ]));
   win.once('ready-to-show', () => win.show());
-  win.on('closed', () => { win = undefined; scanController?.abort(); });
+  win.on('closed', () => { win = undefined; scanController?.abort(); performanceService?.cancel(); });
   await win.loadFile(entry);
 }
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => scanController?.abort());
+app.on('will-quit', () => {scanController?.abort();performanceService?.cancel();});
