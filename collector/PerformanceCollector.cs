@@ -32,17 +32,29 @@ namespace EventTrail.Native {
             return values;
         }
         private static object Read(Func<object> read) { try { return read(); } catch(Exception ex) { return Program.Obj("available",false,"error",Program.Error(ex)); } }
-        private static PerformanceCounter Counter(string category,string name,string instance) {
-            try { var result=new PerformanceCounter(category,name,instance,true); result.NextValue(); return result; } catch { return null; }
+        private static PerformanceCounter Counter(string category,string name,string instance,List<string> errors) {
+            PerformanceCounter counter=null;
+            try { counter=new PerformanceCounter(category,name,instance,true); counter.NextValue(); return counter; }
+            catch(Exception ex) { counter?.Dispose(); errors.Add(name + ": " + Program.Error(ex)); return null; }
         }
-        private static double? Value(PerformanceCounter counter) { try { double value=counter.NextValue(); return Double.IsNaN(value) || Double.IsInfinity(value) || value<0 ? null : (double?)value; } catch { return null; } }
-        private static List<Dictionary<string,object>> Query(string scope,string query) {
-            var result=new List<Dictionary<string,object>>();
-            using(var search=new ManagementObjectSearcher(scope,query,new EnumerationOptions {Timeout=TimeSpan.FromSeconds(5),ReturnImmediately=false}))
-            using(var items=search.Get()) foreach(ManagementObject item in items) using(item) {
-                var row=new Dictionary<string,object>(); foreach(PropertyData property in item.Properties) row[property.Name]=property.Value; result.Add(row);
-                if(result.Count>=64) break;
+        private static double? Value(PerformanceCounter counter,List<string> errors) {
+            if(counter==null) return null;
+            try { double value=counter.NextValue(); return Double.IsNaN(value) || Double.IsInfinity(value) || value<0 ? null : (double?)value; }
+            catch(Exception ex) {
+                string message=counter.CounterName + ": " + Program.Error(ex);
+                if(!errors.Contains(message)) errors.Add(message);
+                return null;
             }
+        }
+        private static List<Dictionary<string,object>> Query(string scope,string query,List<string> errors=null) {
+            var result=new List<Dictionary<string,object>>();
+            try {
+                using(var search=new ManagementObjectSearcher(scope,query,new EnumerationOptions {Timeout=TimeSpan.FromSeconds(5),ReturnImmediately=false}))
+                using(var items=search.Get()) foreach(ManagementObject item in items) using(item) {
+                    var row=new Dictionary<string,object>(); foreach(PropertyData property in item.Properties) row[property.Name]=property.Value; result.Add(row);
+                    if(result.Count>=64) break;
+                }
+            } catch(Exception ex) when(errors!=null && result.Count>0) { errors.Add(Program.Error(ex)); }
             return result;
         }
         internal static object Collect(CancellationToken token) {
@@ -53,16 +65,17 @@ namespace EventTrail.Native {
             int skippedProcesses=0; var beforeProcesses=Processes(ref skippedProcesses); var clock=Stopwatch.StartNew();
             long idle0,kernel0,user0; bool cpuAvailable=GetSystemTimes(out idle0,out kernel0,out user0);
             var cpuSamples=new List<object>(); var diskSamples=new List<object>(); var pagingSamples=new List<double>();
-            using(var idle=Counter("LogicalDisk","% Idle Time",systemDrive))
-            using(var queue=Counter("LogicalDisk","Avg. Disk Queue Length",systemDrive))
-            using(var paging=Counter("Memory","Pages/sec","")) {
+            var diskErrors=new List<string>(); var pagingErrors=new List<string>();
+            using(var idle=Counter("LogicalDisk","% Idle Time",systemDrive,diskErrors))
+            using(var queue=Counter("LogicalDisk","Avg. Disk Queue Length",systemDrive,diskErrors))
+            using(var paging=Counter("Memory","Pages/sec","",pagingErrors)) {
                 for(int index=0;index<4;index++) {
                     if(token.WaitHandle.WaitOne(1000)) break;
                     long i,k,u; bool ok=GetSystemTimes(out i,out k,out u);
                     double? cpu=cpuAvailable && ok ? CpuPercent(i-idle0,(k-kernel0)+(u-user0)) : null;
                     if(cpu.HasValue) cpuSamples.Add(Program.Obj("at",Program.Now(),"percent",Math.Round(cpu.Value,2)));
                     cpuAvailable=ok; idle0=i; kernel0=k; user0=u;
-                    double? diskIdle=Value(idle), diskQueue=Value(queue), pages=Value(paging);
+                    double? diskIdle=Value(idle,diskErrors), diskQueue=Value(queue,diskErrors), pages=Value(paging,pagingErrors);
                     if(diskIdle.HasValue && diskIdle<=100) diskSamples.Add(Program.Obj("at",Program.Now(),"busyPercent",Math.Round(100-diskIdle.Value,2),"queueLength",diskQueue));
                     if(pages.HasValue) pagingSamples.Add(pages.Value);
                 }
@@ -74,14 +87,22 @@ namespace EventTrail.Native {
             result["cpu"]=Program.Obj("available",singleGroup && cpuSamples.Count>=3,"samples",singleGroup ? cpuSamples : new List<object>(),"topProcesses",topCpu,"skippedProcesses",skippedProcesses,"elapsedMs",Math.Round(elapsed),"logicalProcessors",logicalProcessors,"error",singleGroup ? null : "Total CPU is unavailable on multiple processor groups; per-group counters are not presented as a machine total.","source","GetSystemTimes for single-group systems and process CPU-time deltas normalized across active logical processors");
             var memory=new MemoryStatus(); memory.length=(uint)Marshal.SizeOf(memory);
             result["memory"]=GlobalMemoryStatusEx(ref memory) ? Program.Obj("available",true,"totalBytes",memory.total,"availableBytes",memory.available,"topProcesses",topMemory,"pagesPerSecond",pagingSamples.Count>0 ? (double?)pagingSamples.Average() : null,"pagingSampleCount",pagingSamples.Count,"source","GlobalMemoryStatusEx; working sets are not private allocations; Memory Pages/sec when supported") : Program.Obj("available",false,"error","Windows memory counters are unavailable.");
-            result["storage"]=Read(delegate { var drive=new DriveInfo(systemDrive); return Program.Obj("available",true,"drive",systemDrive,"totalBytes",drive.TotalSize,"freeBytes",drive.AvailableFreeSpace,"activitySamples",diskSamples,"source","DriveInfo capacity; LogicalDisk idle-time and queue counters when available"); });
+            ((Dictionary<string,object>)result["memory"])["pagingErrors"]=pagingErrors;
+            var storage=(Dictionary<string,object>)Read(delegate { var drive=new DriveInfo(systemDrive); return Program.Obj("available",true,"drive",systemDrive,"totalBytes",drive.TotalSize,"freeBytes",drive.AvailableFreeSpace,"source","DriveInfo capacity; LogicalDisk idle-time and queue counters when available"); });
+            storage["activitySamples"]=diskSamples;
+            storage["activityErrors"]=diskErrors;
+            result["storage"]=storage;
             result["uptime"]=Read(delegate { double seconds=GetTickCount64()/1000.0; return Program.Obj("available",true,"seconds",seconds,"lastBootTime",DateTime.UtcNow.AddSeconds(-seconds).ToString("o"),"source","Windows kernel uptime; Fast Startup can preserve the kernel session"); });
             if(!token.IsCancellationRequested) {
                 Program.Progress("Checking restart indicators and startup entries");
                 result["restart"]=Read(Restart);
                 result["startup"]=Read(Startup);
                 Program.Progress("Reading supported storage health and recent update outcomes");
-                result["health"]=Read(delegate { return Program.Obj("available",true,"disks",Query("root\\Microsoft\\Windows\\Storage","SELECT FriendlyName, HealthStatus, OperationalStatus FROM MSFT_PhysicalDisk"),"source","Windows MSFT_PhysicalDisk; no inferred SMART percentage"); });
+                result["health"]=Read(delegate {
+                    var errors=new List<string>();
+                    var disks=Query("root\\Microsoft\\Windows\\Storage","SELECT FriendlyName, HealthStatus, OperationalStatus FROM MSFT_PhysicalDisk",errors);
+                    return Program.Obj("available",true,"disks",disks,"capped",disks.Count==64,"errors",errors,"source","Windows MSFT_PhysicalDisk; no inferred SMART percentage");
+                });
                 result["updates"]=Read(Updates);
                 Program.Progress("Estimating eligible current-user temporary files");
                 var temp=(Dictionary<string,object>)Read(delegate { return SafeTemp.Preview(token); });
@@ -100,49 +121,66 @@ namespace EventTrail.Native {
             var indicators=new List<string>(); var errors=new List<string>(); bool detected=false;
             using(var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64)) {
                 foreach(string key in new[]{@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending",@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"}) {
-                    try { using(var value=machine.OpenSubKey(key,false)) if(value!=null) { indicators.Add(key.Contains("Component Based") ? "Component servicing reports a pending reboot" : "Windows Update reports a pending reboot"); detected=true; } } catch { errors.Add("A servicing restart indicator could not be read."); }
+                    try { using(var value=machine.OpenSubKey(key,false)) if(value!=null) { indicators.Add(key.Contains("Component Based") ? "Component servicing reports a pending reboot" : "Windows Update reports a pending reboot"); detected=true; } }
+                    catch(Exception ex) { errors.Add("Servicing restart indicator: " + Program.Error(ex)); }
                 }
-                try { using(var session=machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager",false)) { var values=session==null ? null : session.GetValue("PendingFileRenameOperations") as string[]; if(values!=null && values.Any(s=>!String.IsNullOrWhiteSpace(s))) indicators.Add("Pending file rename operations (supporting context only)"); } } catch { errors.Add("Pending file-operation indicator could not be read."); }
+                try { using(var session=machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager",false)) { var values=session==null ? null : session.GetValue("PendingFileRenameOperations") as string[]; if(values!=null && values.Any(s=>!String.IsNullOrWhiteSpace(s))) indicators.Add("Pending file rename operations (supporting context only)"); } }
+                catch(Exception ex) { errors.Add("Pending file operations: " + Program.Error(ex)); }
             }
             return Program.Obj("available",true,"state",detected ? "detected" : indicators.Count>0 ? "possible" : errors.Count>0 ? "unavailable" : "not-detected","indicators",indicators,"errors",errors);
         }
         private static object Startup() {
-            var entries=new List<object>(); var errors=new List<string>();
+            var entries=new List<object>(); var errors=new List<string>(); bool capped=false;
             foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine}) foreach(var view in new[]{RegistryView.Registry64,RegistryView.Registry32}) {
                 try {
                     using(var baseKey=RegistryKey.OpenBaseKey(hive,view)) using(var run=baseKey.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run",false)) {
                         if(run==null) continue;
-                        foreach(string name in run.GetValueNames().Take(100)) {
+                        var names=run.GetValueNames();
+                        if(names.Length>100) capped=true;
+                        foreach(string name in names.Take(100)) {
                             string state="Not reported";
-                            using(var approved=baseKey.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",false)) {
-                                var data=approved==null ? null : approved.GetValue(name) as byte[];
-                                if(data!=null && data.Length>=1 && (data[0]==2 || data[0]==3)) state=data[0]==2 ? "Enabled" : "Disabled";
+                            try {
+                                using(var approved=baseKey.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",false)) {
+                                    var data=approved==null ? null : approved.GetValue(name) as byte[];
+                                    if(data!=null && data.Length>=1 && (data[0]==2 || data[0]==3)) state=data[0]==2 ? "Enabled" : "Disabled";
+                                }
+                            } catch(Exception ex) {
+                                string message=hive+" "+view+" approval state: "+Program.Error(ex);
+                                if(!errors.Contains(message)) errors.Add(message);
                             }
                             entries.Add(Program.Obj("name",name,"source",hive+" Run ("+view+")","state",state,"impact","Not exposed by this source"));
                         }
                     }
-                } catch { errors.Add(hive+" "+view+" startup entries unavailable."); }
+                } catch(Exception ex) { errors.Add(hive+" "+view+" startup entries: "+Program.Error(ex)); }
             }
             foreach(var location in new[]{Environment.SpecialFolder.Startup,Environment.SpecialFolder.CommonStartup}) try {
-                string folder=Environment.GetFolderPath(location); if(!Directory.Exists(folder)) continue;
-                foreach(string file in Directory.EnumerateFiles(folder).Take(100)) if((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0) entries.Add(Program.Obj("name",Path.GetFileNameWithoutExtension(file),"source",location==Environment.SpecialFolder.Startup ? "Current-user Startup folder" : "Shared Startup folder","state","Not reported","impact","Not exposed by this source"));
-            } catch { errors.Add("A Startup folder could not be read."); }
-            return Program.Obj("available",true,"entries",entries,"errors",errors,"source","Run keys (32/64-bit) and Startup folders; no commands, shortcut targets, or user documents read");
+                string folder=Environment.GetFolderPath(location,Environment.SpecialFolderOption.DoNotVerify);
+                if(string.IsNullOrEmpty(folder)) { errors.Add(location+" folder unavailable."); continue; }
+                int count=0;
+                foreach(string file in Directory.EnumerateFiles(folder)) {
+                    if(++count>100) { capped=true; break; }
+                    if((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0) entries.Add(Program.Obj("name",Path.GetFileNameWithoutExtension(file),"source",location==Environment.SpecialFolder.Startup ? "Current-user Startup folder" : "Shared Startup folder","state","Not reported","impact","Not exposed by this source"));
+                }
+            } catch(Exception ex) { errors.Add(location+" folder: "+Program.Error(ex)); }
+            return Program.Obj("available",entries.Count>0 || errors.Count==0,"entries",entries,"errors",errors,"capped",capped,"source","Run keys (32/64-bit) and Startup folders; no commands, shortcut targets, or user documents read");
         }
         private static object Updates() {
             var events=new List<object>(); var query=new EventLogQuery("System",PathType.LogName,"*[System[Provider[@Name='Microsoft-Windows-WindowsUpdateClient'] and (EventID=19 or EventID=20 or EventID=21) and TimeCreated[timediff(@SystemTime) <= 604800000]]]"); query.ReverseDirection=true;
-            using(var reader=new EventLogReader(query)) for(int index=0;index<50;index++) using(var record=reader.ReadEvent()) {
-                if(record==null) break;
-                var xml=new XmlDocument(); xml.XmlResolver=null; xml.LoadXml(record.ToXml());
-                string title="",code="";
-                foreach(XmlNode node in xml.SelectNodes("//*[local-name()='EventData']/*[local-name()='Data']")) {
-                    string name=node.Attributes["Name"]==null ? "" : node.Attributes["Name"].Value;
-                    if(name=="updateTitle") title=node.InnerText.Substring(0,Math.Min(300,node.InnerText.Length));
-                    if(name=="errorCode") code=node.InnerText.Substring(0,Math.Min(40,node.InnerText.Length));
+            var errors=new List<string>();
+            try {
+                using(var reader=new EventLogReader(query)) for(int index=0;index<50;index++) using(var record=reader.ReadEvent()) {
+                    if(record==null) break;
+                    var xml=new XmlDocument(); xml.XmlResolver=null; xml.LoadXml(record.ToXml());
+                    string title="",code="";
+                    foreach(XmlNode node in xml.SelectNodes("//*[local-name()='EventData']/*[local-name()='Data']")) {
+                        string name=node.Attributes["Name"]==null ? "" : node.Attributes["Name"].Value;
+                        if(name=="updateTitle") title=node.InnerText.Substring(0,Math.Min(300,node.InnerText.Length));
+                        if(name=="errorCode") code=node.InnerText.Substring(0,Math.Min(40,node.InnerText.Length));
+                    }
+                    events.Add(Program.Obj("eventId",record.Id,"at",record.TimeCreated.HasValue ? record.TimeCreated.Value.ToUniversalTime().ToString("o") : null,"title",title,"errorCode",code));
                 }
-                events.Add(Program.Obj("eventId",record.Id,"at",record.TimeCreated.HasValue ? record.TimeCreated.Value.ToUniversalTime().ToString("o") : null,"title",title,"errorCode",code));
-            }
-            return Program.Obj("available",true,"events",events,"days",7,"capped",events.Count==50,"source","WindowsUpdateClient System outcomes; historical failures and successes are separate");
+            } catch(Exception ex) when(events.Count>0) { errors.Add(Program.Error(ex)); }
+            return Program.Obj("available",true,"events",events,"days",7,"errors",errors,"capped",events.Count==50,"source","WindowsUpdateClient System outcomes; historical failures and successes are separate");
         }
     }
 }

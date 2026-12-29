@@ -110,13 +110,13 @@ internal static class EventCollector
                     if (NeedsManagedProviderFilter(source) && !ProviderMatches(record.ProviderName ?? "", source.Providers)) continue;
                     matchingRecords++;
                     counted = true;
-                    var item = Capture(record, source);
+                    var (item, failure) = Capture(record, source);
                     result.Events.Add(item);
                     coverage.Count++;
-                    if (item.ReadErrors.Count > 0)
+                    if (failure is not null)
                     {
                         recordFailures++;
-                        firstRecordFailure ??= new InvalidDataException(item.ReadErrors[0]);
+                        firstRecordFailure ??= failure;
                     }
                 }
                 catch (Exception error)
@@ -148,7 +148,7 @@ internal static class EventCollector
         }
     }
 
-    private static CollectedEvent Capture(EventRecord record, EventSource source)
+    private static (CollectedEvent Item, Exception? Failure) Capture(EventRecord record, EventSource source)
     {
         var created = record.TimeCreated ?? throw new InvalidDataException("An event record did not supply a timestamp.");
         var item = new CollectedEvent
@@ -157,10 +157,21 @@ internal static class EventCollector
             Level = record.Level ?? 0, RecordId = record.RecordId ?? 0,
             Time = Utc(new DateTimeOffset(created.ToUniversalTime())), ModuleId = source.ModuleId, SourceName = source.Name
         };
+        Exception? failure = null;
+        void ReadFailed(string field, Exception error)
+        {
+            // Keep the original exception for classification alongside the readable field note.
+            failure ??= error;
+            item.ReadErrors.Add(field + ": " + Limit(error.Message, FieldLimit));
+        }
         try { item.ActivityId = record.ActivityId?.ToString("B") ?? ""; }
-        catch (Exception error) { item.ReadErrors.Add("Activity ID: " + Limit(error.Message, FieldLimit)); }
+        catch (Exception error) { ReadFailed("Activity ID", error); }
         try { item.Message = Limit(record.FormatDescription() ?? "", MessageLimit, "message", item.TruncatedFields); }
-        catch (Exception error) { item.RenderError = Limit(error.Message, FieldLimit); }
+        catch (Exception error)
+        {
+            item.RenderError = Limit(error.Message, FieldLimit);
+            if (CollectorError.IsPermissionDenied(error) || IsSourceTimeout(error)) ReadFailed("Rendered message", error);
+        }
         try
         {
             var xml = record.ToXml();
@@ -171,16 +182,16 @@ internal static class EventCollector
                 item.Data = parsed.Data;
                 if (!string.IsNullOrEmpty(parsed.ActivityId)) item.ActivityId = parsed.ActivityId;
             }
-            catch (Exception error) { item.ReadErrors.Add("Named XML fields: " + Limit(error.Message, FieldLimit)); }
+            catch (Exception error) { ReadFailed("Named XML fields", error); }
         }
-        catch (Exception error) { item.ReadErrors.Add("Original XML: " + Limit(error.Message, FieldLimit)); }
+        catch (Exception error) { ReadFailed("Original XML", error); }
         try
         {
             foreach (var property in record.Properties)
                 item.Properties.Add(Limit(PropertyText(property.Value), FieldLimit, "properties", item.TruncatedFields));
         }
-        catch (Exception error) { item.ReadErrors.Add("Ordered properties: " + Limit(error.Message, FieldLimit)); }
-        return item;
+        catch (Exception error) { ReadFailed("Ordered properties", error); }
+        return (item, failure);
     }
 
     private static string PropertyText(object? value) => value switch
@@ -227,21 +238,34 @@ internal static class EventCollector
         return value[..limit];
     }
 
-    internal static bool IsSourceTimeout(Exception error) => error is TimeoutException
-        || error is Win32Exception { NativeErrorCode: 258 } || (error.HResult & 0xffff) == 258;
+    internal static bool IsSourceTimeout(Exception error) => CollectorError.IsTimeout(error);
 
     internal static CollectorError SourceError(Exception error, int retained, int failedRecords = 0)
     {
-        var permission = error is UnauthorizedAccessException || error is Win32Exception { NativeErrorCode: 5 } || (error.HResult & 0xffff) == 5;
+        var permission = CollectorError.IsPermissionDenied(error);
         var timedOut = IsSourceTimeout(error);
         return new()
         {
             Code = permission ? "permission-denied" : timedOut ? "source-timeout" : retained > 0 || failedRecords > 0 ? "source-partial" : "source-unavailable",
-            Message = permission ? "Permission denied. Use an account authorized to read this log."
-                : timedOut ? "This source exceeded its collection time budget; event coverage is incomplete."
+            Message = permission ? "Windows denied access to some or all of the requested event data."
+                : timedOut ? "Reading this event source timed out. Event coverage is incomplete."
                 : retained > 0 || failedRecords > 0 ? "Some event evidence could not be read. Retained events remain available."
                 : "The log or provider was unavailable or could not be read.",
-            Detail = Limit(error.Message, 4000), NativeCode = $"{error.GetType().Name}:0x{error.HResult:X8}"
+            Detail = Limit(error.Message, 4000), NativeCode = $"{error.GetType().Name}:{CollectorError.NativeCodeFor(error)}"
         };
+    }
+
+    internal static void RunSelfTests()
+    {
+        foreach (var denied in new Exception[] { new Win32Exception(5), new Win32Exception(1314), new IOException("denied", unchecked((int)0x80070005)) })
+            if (SourceError(denied, 3, 1).Code != "permission-denied")
+                throw new InvalidOperationException("Permission failures must remain identifiable even with retained events.");
+        if (SourceError(new Win32Exception(5), 0).NativeCode != "Win32Exception:5")
+            throw new InvalidOperationException("The native Win32 error code was lost.");
+        foreach (var code in new uint[] { 0x80040005, 0x80040102, 0x800405B4 })
+            if (SourceError(new IOException("unrelated failure", unchecked((int)code)), 0).Code != "source-unavailable")
+                throw new InvalidOperationException("An unrelated HRESULT was reported as a permission failure or timeout.");
+        if (SourceError(new Win32Exception(1460), 0).Code != "source-timeout")
+            throw new InvalidOperationException("The native read timeout was lost.");
     }
 }

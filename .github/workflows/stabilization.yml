@@ -1,0 +1,32 @@
+name: Windows stabilization
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.16.0
+      - name: Check conflict markers, JavaScript and JSON before installing
+        run: node scripts/check-source.mjs
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: npm.cmd ci
+      - name: Unit tests and Windows fixtures
+        run: npm.cmd test
+      - name: Renderer and preload smoke tests
+        run: npm.cmd run test:ui
+      - name: Build Windows x64 NSIS and portable packages
+        run: npm.cmd run build
+      - name: Verify packaged files, both native protocols and ASAR startup
+        run: npm.cmd run smoke:bundle

@@ -1,19 +1,21 @@
 # Offline collector contract: all provider calls are mocked, no host data is queried.
+param([switch]$DenyBattery,[switch]$DenyBios,[switch]$Bundled)
 $ErrorActionPreference='Stop'
-$snapshots=[Collections.Generic.List[object]]::new()
-function Read-ClearpathSnapshot {
-    param([string]$Name,[scriptblock]$Read)
-    $snapshots.Add([pscustomobject]@{name=$Name;details=@(& $Read)})
-}
 function Get-CimInstance {
     param([string]$ClassName,[string]$Namespace,[string]$Filter,[int]$OperationTimeoutSec)
     switch ($ClassName) {
         'Win32_ComputerSystem' { [pscustomobject]@{Manufacturer='Fixture';Model='Notebook';TotalPhysicalMemory=17179869184} }
         'Win32_OperatingSystem' { [pscustomobject]@{Version='10.0.26100';BuildNumber='26100';LastBootUpTime=[datetime]'2026-12-01T12:00:00Z'} }
-        'Win32_BIOS' { [pscustomobject]@{SMBIOSBIOSVersion='1.2.3'} }
+        'Win32_BIOS' {
+            if ($DenyBios) { throw [UnauthorizedAccessException]::new('Fixture access denied') }
+            [pscustomobject]@{SMBIOSBIOSVersion='1.2.3'}
+        }
         'Win32_Processor' { [pscustomobject]@{Name='Fixture CPU'} }
         'Win32_VideoController' { throw 'Graphics provider unavailable' }
-        'Win32_Battery' { [pscustomobject]@{Name='Battery A'}; [pscustomobject]@{Name='Battery B'} }
+        'Win32_Battery' {
+            if ($DenyBattery) { throw [UnauthorizedAccessException]::new('Fixture access denied') }
+            [pscustomobject]@{Name='Battery A'}; [pscustomobject]@{Name='Battery B'}
+        }
         'BatteryStaticData' {
             [pscustomobject]@{InstanceName='battery-a';DesignedCapacity=60000;Capabilities=0}
             [pscustomobject]@{InstanceName='battery-b';DesignedCapacity=100;Capabilities=0x40000000}
@@ -33,5 +35,5 @@ function Get-CimInstance {
 function Get-ItemPropertyValue { param($LiteralPath,$Name); 123 }
 function Get-PhysicalDisk { [CmdletBinding()]param(); [pscustomobject]@{UniqueId='fixture-disk';FriendlyName='Fixture SSD';DeviceId=0;MediaType='SSD';BusType='NVMe';Size=100000000000;HealthStatus='Healthy';OperationalStatus=@('OK')} }
 function Get-StorageReliabilityCounter { [CmdletBinding()]param([Parameter(ValueFromPipeline=$true)]$PhysicalDisk); process { throw 'Counters unavailable' } }
-. (Join-Path $PSScriptRoot '../scripts/collectors/health.ps1')
-ConvertTo-Json -InputObject @($snapshots.ToArray()) -Depth 8 -Compress
+$scriptPath=if ($Bundled) { '../release-desktop/win-unpacked/resources/collector/health.ps1' } else { '../scripts/collectors/health.ps1' }
+& (Join-Path $PSScriptRoot $scriptPath)

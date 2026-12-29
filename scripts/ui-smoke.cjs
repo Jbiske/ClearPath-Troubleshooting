@@ -11,12 +11,8 @@ if (!userData) throw new Error('Run this harness with npm run test:ui.');
 app.setName('EventTrail UI smoke checks');
 app.setPath('userData', path.resolve(userData));
 const sessions = new Map(), checks = [], rendererErrors = [], investigationRequests = [];
-<<<<<<< HEAD
-let saved = [], exportedReports = [], win, failNextSave = false;
-let performanceSaved=[],performanceScans=0,cleanupApproved=false,cleanupExecutions=0;
-=======
 let saved = [], exportedReports = [], win, failNextSave = false, nextInvestigation;
->>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
+let performanceSaved=[],performanceScans=0,cleanupApproved=false,cleanupExecutions=0;
 
 async function start() {
   await fs.mkdir(output, {recursive:true});
@@ -27,7 +23,8 @@ async function start() {
   const {createPerformanceService} = await import(pathToFileURL(path.join(root, 'lib/performance-service.mjs')).href);
   const {performanceFixture} = await import(pathToFileURL(path.join(root, 'lib/performance-fixture.mjs')).href);
   const handle = (name, fn) => ipcMain.handle(`clearpath:${name}`, (_event, ...args) => fn(...args));
-  handle('session', () => ({liveAvailable:true, version:require(path.join(root, 'package.json')).version}));
+  const {version} = require(path.join(root, 'package.json'));
+  handle('session', () => ({liveAvailable:true, version}));
   handle('theme', theme => { nativeTheme.themeSource=theme; updateWindowAppearance(win,nativeTheme.shouldUseDarkColors); return {theme}; });
   handle('plan', selectModules);
   handle('demo', request => {
@@ -75,11 +72,7 @@ async function start() {
   handle('performance-save',id=>performance.save(id));
   handle('performance-open',id=>performance.open(id));
   win = new BrowserWindow({
-<<<<<<< HEAD
     width:1400, height:980, show:false, ...windowFrame(nativeTheme.shouldUseDarkColors),
-=======
-    width:1400, height:980, show:false, backgroundColor:'#e8e5e0',
->>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
     webPreferences:{preload:path.join(root, 'desktop', 'preload.cjs'), sandbox:true, contextIsolation:true, nodeIntegration:false, backgroundThrottling:false},
   });
   win.webContents.on('console-message', (_event, ...args) => {
@@ -118,23 +111,12 @@ async function start() {
     return rect.top>=safeTop && rect.bottom<=innerHeight && rect.right<=innerWidth && hit?.closest('button')===button && getComputedStyle(button).getPropertyValue('-webkit-app-region')==='no-drag';
   })()`;
   await settle();
+  await check('startup shows the package version from the desktop session', `document.getElementById('version').textContent===${JSON.stringify('Desktop · v'+version)}`);
   await run(`document.getElementById('theme-select').value='light';document.getElementById('theme-select').dispatchEvent(new Event('change'))`);
   await check('light appearance updates and persists the preference', `document.documentElement.dataset.theme==='light' && localStorage.getItem('eventtrail-theme')==='light'`);
   await settle();
   if (!win.getBackgroundColor().toLowerCase().endsWith('f3f6f8')) throw new Error(`Native window did not adopt the light surface: ${win.getBackgroundColor()}`);
   await capture('00-start-light');
-  await run(`document.getElementById('theme-select').value='dark';document.getElementById('theme-select').dispatchEvent(new Event('change'))`);
-  await check('dark appearance updates and persists the preference', `document.documentElement.dataset.theme==='dark' && localStorage.getItem('eventtrail-theme')==='dark'`);
-  await settle();
-  if (!win.getBackgroundColor().toLowerCase().endsWith('11161c')) throw new Error(`Native window did not adopt the dark surface: ${win.getBackgroundColor()}`);
-  await check('header blends with the page and defines a window drag region', `getComputedStyle(document.querySelector('.topbar')).backgroundColor===getComputedStyle(document.body).backgroundColor && getComputedStyle(document.querySelector('.topbar')).borderBottomWidth==='0px' && getComputedStyle(document.querySelector('.topbar')).getPropertyValue('-webkit-app-region')==='drag'`);
-  if (process.platform==='win32') await check('native caption controls have space beside the header content', `(() => { const area=navigator.windowControlsOverlay.getTitlebarAreaRect(); return area.height>0 && document.querySelector('.private-pill').getBoundingClientRect().right<=area.x+area.width; })()`);
-  await click('[data-view=health]');
-  await check('health starts with a clear empty state and a scan action', `!document.getElementById('health-view').hidden && document.getElementById('health-content').textContent.includes('Get to know this PC') && !document.getElementById('health-refresh').disabled`);
-  await capture('11-health-empty');
-  await click('[data-view=investigation]');
-  await check('General check is selected and visible outside advanced options', `document.getElementById('general-mode').getAttribute('aria-pressed')==='true' && !document.getElementById('general-mode').closest('details') && !document.getElementById('targeted-mode').closest('details') && document.getElementById('general-mode').getClientRects().length>0 && document.getElementById('targeted-mode').getClientRects().length>0`);
-  await check('general scan needs no description or incident time', `document.getElementById('problem-fields').hidden && document.getElementById('problem').disabled && !document.getElementById('problem').required && !document.getElementById('incident-time').required && document.getElementById('investigate-label').textContent==='Scan this PC' && document.querySelectorAll('.module-options input:checked').length===4`);
   const theme = await run(`(() => {
     const root=getComputedStyle(document.documentElement), card=getComputedStyle(document.getElementById('investigation-form')), primary=getComputedStyle(document.getElementById('investigate-button'));
     const context=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
@@ -147,7 +129,6 @@ async function start() {
   const glassThemeReady=theme.colorScheme.split(/\s+/).includes('light') && /blur\([1-9]/.test(theme.backdropFilter) && theme.surfaceAlpha>0 && theme.surfaceAlpha<1 && theme.primaryOpaque && theme.primaryContrast>=4.5;
   checks.push({name:'light glass surfaces retain readable primary button contrast',passed:glassThemeReady});
   if (!glassThemeReady) throw new Error(`Glass theme failed readability or surface checks: ${JSON.stringify(theme)}`);
-  await capture('01-start');
   const fallbackCSS=await win.webContents.insertCSS('*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}');
   try {
     win.setSize(840,640); await settle();
@@ -157,6 +138,19 @@ async function start() {
     await win.webContents.removeInsertedCSS(fallbackCSS);
     win.setSize(1400,980); await settle();
   }
+  await run(`document.getElementById('theme-select').value='dark';document.getElementById('theme-select').dispatchEvent(new Event('change'))`);
+  await check('dark appearance updates and persists the preference', `document.documentElement.dataset.theme==='dark' && localStorage.getItem('eventtrail-theme')==='dark'`);
+  await settle();
+  if (!win.getBackgroundColor().toLowerCase().endsWith('11161c')) throw new Error(`Native window did not adopt the dark surface: ${win.getBackgroundColor()}`);
+  await check('header blends with the page and defines a window drag region', `getComputedStyle(document.querySelector('.topbar')).backgroundColor===getComputedStyle(document.body).backgroundColor && getComputedStyle(document.querySelector('.topbar')).borderBottomWidth==='0px' && getComputedStyle(document.querySelector('.topbar')).getPropertyValue('-webkit-app-region')==='drag'`);
+  if (process.platform==='win32') await check('native caption controls have space beside the header content', `(() => { const area=navigator.windowControlsOverlay.getTitlebarAreaRect(); return area.height>0 && document.querySelector('.private-pill').getBoundingClientRect().right<=area.x+area.width; })()`);
+  await click('[data-view=health]');
+  await check('health starts with a clear empty state and a scan action', `!document.getElementById('health-view').hidden && document.getElementById('health-content').textContent.includes('Get to know this PC') && !document.getElementById('health-refresh').disabled`);
+  await capture('11-health-empty');
+  await click('[data-view=investigation]');
+  await check('General check is selected and visible outside advanced options', `document.getElementById('general-mode').getAttribute('aria-pressed')==='true' && !document.getElementById('general-mode').closest('details') && !document.getElementById('targeted-mode').closest('details') && document.getElementById('general-mode').getClientRects().length>0 && document.getElementById('targeted-mode').getClientRects().length>0`);
+  await check('general scan needs no description or incident time', `document.getElementById('problem-fields').hidden && document.getElementById('problem').disabled && !document.getElementById('problem').required && !document.getElementById('incident-time').required && document.getElementById('investigate-label').textContent==='Scan this PC' && document.querySelectorAll('.module-options input:checked').length===4`);
+  await capture('01-start');
   console.log('Checking one-button general scan against a rejecting fixture (the following IPC error is expected).');
   await click('#investigate-button');
   const generalRequest=investigationRequests[0];
@@ -307,7 +301,32 @@ async function start() {
   if (!noStaleFilters) throw new Error('Specific-problem fields leaked into the general scan.');
   await click('#targeted-mode');
   await check('switching back preserves the specific problem draft', `document.getElementById('problem').value==='Outlook crashes when opening an attachment.' && !document.getElementById('problem-fields').hidden && document.getElementById('problem').required`);
-<<<<<<< HEAD
+  const {collectInvestigation} = await import(pathToFileURL(path.join(root,'lib/collect-investigation.mjs')).href);
+  nextInvestigation = await collectInvestigation(root,{mode:'general',problemDescription:'',hours:24},{runner:async () => {throw Object.assign(new Error('Blocked by application control'),{win32Code:1260});}});
+  await click('#general-mode'); await click('#investigate-button');
+  await check('failed scan leads with collection failure and cannot assess device health', `document.getElementById('result-status').textContent==='Collection failed' && document.getElementById('summary').textContent.includes('Collection needs attention') && document.getElementById('summary').textContent.includes('Device health cannot be assessed') && document.getElementById('findings').textContent.includes('No diagnostic evidence was collected')`);
+  await check('failed scan exposes specific native collection errors', `document.getElementById('sources').textContent.includes('Windows security policy blocked') && !document.getElementById('sources').textContent.includes('PowerShell policy')`);
+  await capture('11-failed-collection');
+  await click('[data-collection]');
+  await check('failed scan action opens source errors without exposing technical details', `document.querySelector('.diagnostics').open && document.querySelector('#sources > details').open && !document.querySelector('#sources > details details').open`);
+  await click('[data-view=health]');
+  await check('failed event collection cannot imply a clean reliability history', `document.getElementById('health-content').textContent.includes('insufficient event coverage') && !document.getElementById('health-content').textContent.includes('No crashes')`);
+  await click('[data-view=investigation]');
+  await click('#new-button'); await click('#confirm-discard');
+  const general = {mode:'general',problemDescription:'',hours:24};
+  const sample = demo(general);
+  nextInvestigation = await collectInvestigation(root,general,{runner:async (_directory,module) => {
+    const events = sample.events.filter(event => event.moduleId === module.id);
+    const coverage = [{name:module.name,status:'read',count:events.length,capped:false}];
+    if (module.id === 'system') coverage.push({name:'Battery health',kind:'snapshot',status:'unavailable',count:0,capped:false,error:{code:'permission-denied',message:'Permission denied while reading battery data.'}});
+    return {device:sample.device,events,coverage,snapshots:[]};
+  }});
+  await click('#investigate-button');
+  await check('a denied hardware source retains application evidence and reports limited coverage', `document.getElementById('result-status').textContent==='Collection incomplete' && document.getElementById('findings').textContent.includes('Outlook.exe') && document.getElementById('sources').textContent.includes('Permission denied while reading battery data.')`);
+  await click('[data-view=health]');
+  await check('health distinguishes denied battery access from absent hardware', `document.getElementById('health-content').textContent.includes('Permission denied while reading battery data.') && !document.getElementById('health-content').textContent.includes('Windows reports no battery')`);
+  await click('[data-view=investigation]');
+  await click('#new-button'); await click('#confirm-discard');
   await click('[data-view=health]');
   await click('[data-health-sample]');
   await check('health sample can be explored from an empty dashboard', `!document.getElementById('health-view').hidden && document.querySelector('.sample-banner') && !document.getElementById('health-save').disabled`);
@@ -353,16 +372,6 @@ async function start() {
   win.setSize(840,640);await settle();
   await check('performance cards fit the compact layout',`document.documentElement.scrollWidth<=innerWidth`);
   await capture('21-performance-840');
-=======
-  const {collectInvestigation} = await import(pathToFileURL(path.join(root,'lib/collect-investigation.mjs')).href);
-  nextInvestigation = await collectInvestigation(root,{mode:'general',problemDescription:'',hours:24},{runner:async () => {throw Object.assign(new Error('Blocked by application control'),{win32Code:1260});}});
-  await click('#general-mode'); await click('#investigate-button');
-  await check('failed scan leads with collection failure and cannot assess device health', `document.getElementById('result-status').textContent==='Collection failed' && document.getElementById('summary').textContent.includes('Collection needs attention') && document.getElementById('summary').textContent.includes('Device health cannot be assessed') && document.getElementById('findings').textContent.includes('No diagnostic evidence was collected')`);
-  await check('failed scan exposes specific native collection errors', `document.getElementById('sources').textContent.includes('Windows security policy blocked') && !document.getElementById('sources').textContent.includes('PowerShell policy')`);
-  await capture('11-failed-collection');
-  await click('[data-collection]');
-  await check('failed scan action opens source errors without exposing technical details', `document.querySelector('.diagnostics').open && document.querySelector('#sources > details').open && !document.querySelector('#sources > details details').open`);
->>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
   if (rendererErrors.length) throw new Error(`Renderer errors: ${rendererErrors.join('; ')}`);
   const result = {checks, rendererErrors, theme, desktop, compact, small, savedCount:saved.length, exportCount:exportedReports.length};
   await fs.writeFile(path.join(output, 'qa-result.json'), JSON.stringify(result, null, 2));

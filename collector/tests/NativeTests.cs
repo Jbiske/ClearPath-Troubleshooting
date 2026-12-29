@@ -22,6 +22,8 @@ namespace EventTrail.Native {
             Directory.CreateDirectory(root);Directory.CreateDirectory(outside);
             try {
                 Check("CPU delta",()=>PerformanceCollector.CpuPercent(25,100)==75);
+                Check("Windows access failures",()=>Program.Error(new System.ComponentModel.Win32Exception(5)).Contains("denied access")
+                    && Program.Error(new IOException("Other facility", unchecked((int)0x80040005))) == "Other facility");
                 Check("CPU invalid deltas",()=>PerformanceCollector.CpuPercent(101,100)==null && PerformanceCollector.CpuPercent(1,0)==null);
                 Check("CPU normalized to processor count",()=>PerformanceCollector.ProcessPercent(TimeSpan.TicksPerSecond,1000,4)==25);
                 Check("Traversal",()=>!SafeTemp.AllowedPath(root,root+"\\..\\outside\\data.tmp"));

@@ -1,25 +1,14 @@
-<<<<<<< HEAD
-# EventTrail Desktop - 0.8.0
+# EventTrail Desktop - 0.8.1
 
-A local Windows troubleshooting assistant with a charcoal and teal interface, light/dark/system appearance, and device health snapshots. Run a general check or describe a specific problem, follow the event timeline, choose a manual next check, and compare another collection with the preserved evidence.
-
-## Run it
-
-- `release-desktop/EventTrail-0.8.0-Portable.exe`: Windows x64 executable; no installation required.
-- `release-desktop/EventTrail-0.8.0-Setup.exe`: per-user installer with shortcuts.
-=======
-# EventTrail Desktop · 0.7.0
-
-A local Windows troubleshooting assistant with a light glass interface: translucent panels, a soft warm background, clear blue selections, and readable dark text. Run a general check or describe a specific problem, follow the event timeline, choose a manual next check, and compare another collection with the preserved evidence.
+EventTrail runs local Windows investigations, shows device health, and samples performance. Start with a general check or describe a specific problem, inspect the evidence and compare follow-up readings. See the [merge audit](docs/merge-audit.md), [collection decision](docs/adr-001-collection.md) and [stabilization results](docs/stabilization.md).
 
 ## Run it
 
-- `release-desktop/EventTrail-0.7.0-Portable.exe`: Windows x64 executable; no installation required.
-- `release-desktop/EventTrail-0.7.0-Setup.exe`: per-user installer with shortcuts.
->>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
+- `release-desktop/EventTrail-0.8.1-Portable.exe`: Windows x64 executable; no installation required.
+- `release-desktop/EventTrail-0.8.1-Setup.exe`: per-user installer with shortcuts.
 - `Start-EventTrail.cmd`: opens the unpacked desktop build when available, otherwise the development app. The earlier `Start-Clearpath.cmd` forwards to it.
 
-Packaged builds include Electron and a compiled Windows collector with its self-contained .NET runtime. They need no browser, Node installation, .NET installation, PowerShell, server, account, or AI API key. Live collection uses Windows APIs directly and makes no PowerShell execution-policy changes. Executables are unsigned; Windows application-control rules and permission to read the selected sources still apply. The app does not elevate.
+Use a standard account on Windows x64. Electron and the investigation runtime are bundled. Performance requires .NET Framework 4.8 or later. Device health uses a fixed Windows PowerShell script under the existing policy. If it is blocked, event and networking collection still run and missing sources stay visible. Applications are unsigned. EventTrail does not request elevation or change execution policy.
 
 ## Performance: why is this PC slow?
 
@@ -31,7 +20,7 @@ Approved actions open **Startup Apps**, **Windows Update**, or **Task Manager**,
 
 Use **Check Again** to retain up to three previous observations and compare readings under potentially different workload/power conditions. Save retains measurements and up to 100 action outcomes in a separate atomic history, `%APPDATA%/Clearpath/performance.json` (10 checks / 8 MB), displayed under **Saved**. Existing investigations remain in their original file and schema. **Share / export** reuses the review/redaction controls for performance reports. Process command lines and startup command values are not collected.
 
-This checkout previously used PowerShell collectors only. Version 0.8 adds a separate C#/.NET Framework 4.8 collector under `collector/`; it preserves the existing investigation architecture. Windows x64 with .NET Framework 4.8 is required; no .NET SDK, NuGet packages, cloud service or API key is needed at runtime. See [Performance design, rules, files and validation](docs/performance.md).
+See the [performance design, rules and validation](docs/performance.md) for the .NET Framework helper and its cleanup safeguards.
 
 ## Investigation workflow
 
@@ -83,19 +72,14 @@ Time correlation links matching crash/report events or components within five mi
 - `lib/modules.mjs`: collector descriptors, deterministic selection, request validation.
 - `lib/investigation.mjs`: schema-v2 sessions, incident windows, notes, history, bounded nonrecursive detailed earlier runs.
 - `lib/comparison.mjs`: finding comparisons, overlapping-event counts, source/window qualifications.
-<<<<<<< HEAD
 - `lib/health.mjs`: hardware readings, battery capacity, and identity-aware snapshot comparison.
 - `public/health.js`: device dashboard and snapshot difference views.
-- `scripts/collectors/`: independently runnable modules and shared event/snapshot capture helpers.
-- `lib/collector-runner.mjs` and `lib/collect-investigation.mjs`: bounded PowerShell execution, cancellation, module progress, partial results, source errors.
-=======
-- `collector/`: compiled C# Windows Event Log and local network-configuration collector; fixed sources, bounded records/fields, per-source errors, and deterministic `--self-test` checks. Version 0.6.0 removes the earlier PowerShell collection scripts.
-- `scripts/build-collector.mjs`: publishes the self-contained Windows x64 helper to `artifacts/collector/win-x64`.
-- `lib/collector-runner.mjs` and `lib/collect-investigation.mjs`: bounded helper execution, cancellation, module progress, partial results, source and launch errors.
->>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
+- `collector/EventTrail.Collector.csproj` builds the self-contained .NET 10 investigation helper. `collector/performance/EventTrail.Performance.csproj` builds the .NET Framework 4.8 helper.
+- `scripts/collectors/health.ps1` reads four device snapshots independently of event collection.
+- `lib/collector-contract.mjs` defines protocol v1 and file paths. The investigation runner combines source coverage and the performance service guards actions, previews and cancellation.
 - `lib/normalize.mjs`, `lib/correlate.mjs`, `lib/analysis.mjs`, `lib/explanations.mjs`: structured symptoms, deduplication, recovery, correlation, conservative summaries.
 - `desktop/`: Electron main process and narrow preload bridge. The renderer has no Node or filesystem access; context isolation, sandboxing, CSP, permission denial, navigation restrictions, sender validation, and HTTPS Microsoft-reference allowlisting remain enabled.
-- `public/`: light glass local UI, event timelines, run comparison, readable evidence drawers, previewed sharing summaries and complete Markdown reports.
+- `public/`: local UI with system, light and dark appearance, event timelines, run comparison, readable evidence drawers, previewed sharing summaries and complete Markdown reports.
 
 Sessions store problem description, absolute window, categories and selection reasons, device metadata, coverage, module progress, events, current snapshots, findings, correlations, summary, manual notes, activity, and prior-run counts. Main-process session records are authoritative; the UI cannot submit arbitrary reports for persistence.
 
@@ -114,32 +98,20 @@ Saving writes atomically to `%APPDATA%/Clearpath/investigations.json`, limited t
 
 ## Develop and validate
 
+Use Windows x64, the SDK in `global.json` (10.0.403) and Node.js 24.16.0 for the verified build. The scripts use `EVENTTRAIL_DOTNET`, then a private `.tools/dotnet/dotnet.exe`, then `dotnet` on PATH. Run these commands from the repository root in PowerShell.
+
 ```powershell
-npm ci
-npm run build:collector
-<<<<<<< HEAD
-=======
-.\artifacts\collector\win-x64\EventTrail.Collector.exe --self-test
->>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
-npm start
-npm test
-npm run test:ui
-npm run build
+node scripts/check-source.mjs
+npm.cmd ci
+npm.cmd test
+npm.cmd run test:ui
+npm.cmd run build
+npm.cmd run smoke:bundle
 ```
 
-<<<<<<< HEAD
-Use Node 20 or newer. If dependencies were installed with scripts disabled, run `node node_modules/electron/install.js` before `npm start`. Builds compile and bundle the C# collector under `resources/native` and produce portable and NSIS Windows x64 artifacts, bundling `scripts/collectors/*.ps1` under `resources/collectors`. To regenerate the icon, run `powershell -NoProfile -File scripts/create-icon.ps1`.
-=======
-Development requires Node 20 or newer and the .NET 10 SDK. `npm start` builds the collector through `prestart`; `npm run build` also builds it before packaging. The explicit `build:collector` command is useful for running the helper's deterministic self-tests, which do not collect live evidence. The build script uses `EVENTTRAIL_DOTNET` when set, then a local `.tools/dotnet` SDK if available, otherwise `dotnet` on PATH. If dependencies were installed with scripts disabled, run `node node_modules/electron/install.js` before `npm start`.
+`npm.cmd start` builds both helpers before opening Electron. To stage the helpers alone use `npm.cmd run build:collector`. Both paths use locked NuGet dependencies and the same four allowlisted resources as packaging. The desktop build writes portable and per-user NSIS packages to `release-desktop`. The optional icon generator is `scripts/create-icon.ps1`.
 
-Builds produce portable and NSIS Windows x64 artifacts containing `resources/collector/EventTrail.Collector.exe`. The [self-contained .NET deployment](https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/) includes the helper's runtime; the SDK is needed only to build it. `Start-EventTrail.cmd` uses `npm start` for its development fallback so the collector is built before Electron starts. The optional icon-generation script remains a developer-only PowerShell utility.
->>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
-
-Unit tests exercise recurring variable crashes, provider identity, noisy events, success/recovery ordering and identities, different subsequent error codes, partial collection, cancellation, malformed results, time/component correlations, session history, argument/IPC payload policies, and complete exports. Windows-specific checks and the validation record are in [docs/windows-validation.md](docs/windows-validation.md).
-
-Version 0.7.0's visual update passed all 79 JavaScript unit tests and 43 isolated UI checks. Review covered the light glass surfaces, readable primary action, minimum 840×640 window, a no-blur fallback, Saved investigations, Original evidence, and the existing investigation/sharing workflow. The earlier 0.6.0 live collector checks remain recorded separately; this restyle does not claim a new live collection result.
-
-On an authorized Windows device, `npm run test:collector` performs optional read-only live validation of all four modules, UTC bounds, source filters/counts, snapshots, bundled-runtime operation, and actual helper cancellation. It prints counts and check results rather than raw evidence, and does not save investigations. The validation script uses Windows PowerShell to inspect execution policies and launch a restricted child for comparison; the application's collector does not depend on PowerShell. It verifies that execution policies remain unchanged.
+The bundle check compares resources inside both executables, runs offline tests from `win-unpacked/resources/collector` and exercises the production app archive in an isolated Electron profile. On an authorized Windows PC, `npm.cmd run test:collector` checks the development helpers and `npm.cmd run test:collector -- --bundled` checks the packaged helpers. Each live check verifies source counts, UTC bounds, cancellation and unchanged policy scopes. See [Windows validation](docs/windows-validation.md) for the distinction between historical and current results.
 
 ## Primary references
 

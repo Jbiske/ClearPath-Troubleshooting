@@ -10,6 +10,7 @@ import { migrateLegacyReport } from '../lib/analyze.mjs';
 import { allowedReference, validateSavedScans, validateExport } from '../lib/desktop-policy.mjs';
 import { windowFrame, updateWindowAppearance } from './window-style.mjs';
 import { createPerformanceService } from '../lib/performance-service.mjs';
+import { collectorPaths } from '../lib/collector-contract.mjs';
 import { spawn } from 'node:child_process';
 const root = fileURLToPath(new URL('../',import.meta.url));
 const entry = path.join(root,'public','index.html');
@@ -34,16 +35,13 @@ function handle(channel, callback) {
   });
 }
 async function start() {
-<<<<<<< HEAD
   nativeTheme.themeSource = 'system';
-=======
-  nativeTheme.themeSource = 'light';
->>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
+  const collectors = collectorPaths(root, app.isPackaged ? process.resourcesPath : undefined);
   const scanFile = path.join(app.getPath('userData'),'investigations.json');
   const performanceFile=path.join(app.getPath('userData'),'performance.json');
   let performanceStorageQueue=Promise.resolve();
   performanceService=createPerformanceService({
-    executable:app.isPackaged?path.join(process.resourcesPath,'native','EventTrail.Collector.exe'):path.join(root,'collector','bin','EventTrail.Collector.exe'),
+    executable:collectors.performance,
     tempRoot:path.join(process.env.LOCALAPPDATA || path.join(app.getPath('home'),'AppData','Local'),'Temp'),
     onProgress:stage=>{if(win && !win.webContents.isDestroyed())win.webContents.send('clearpath:performance-progress',stage);},
     loadHistory:async()=>{await performanceStorageQueue;try{return JSON.parse(await readFile(performanceFile,'utf8'));}catch(error){if(error.code==='ENOENT')return [];throw new Error('Saved performance checks could not be read. Existing data is preserved.');}},
@@ -104,7 +102,7 @@ async function start() {
     const previous=request.sessionId ? sessions.get(request.sessionId) : undefined;
     if(request.sessionId && !previous) throw new Error('Open the saved investigation before rerunning it.');
     scanController = new AbortController();
-    try { return remember(await collectInvestigation(app.isPackaged ? path.join(process.resourcesPath,'collector') : path.join(root,'artifacts','collector','win-x64'),request,{previous,signal:scanController.signal,onProgress:progress=>{if(win&&!win.webContents.isDestroyed())win.webContents.send('clearpath:progress',progress);}})); }
+    try { return remember(await collectInvestigation(collectors.directory,request,{previous,signal:scanController.signal,onProgress:progress=>{if(win&&!win.webContents.isDestroyed())win.webContents.send('clearpath:progress',progress);}})); }
     finally { scanController = undefined; }
   });
   handle('cancel',()=>{if(!scanController)return {accepted:false};scanController.abort();return {accepted:true};});
@@ -121,12 +119,8 @@ async function start() {
     catch { throw new Error('The report could not be written to this location. Try another folder.'); }
   });
   handle('reference', async url => { if (!allowedReference(url)) throw new Error('Only Microsoft troubleshooting references can be opened.'); await shell.openExternal(url); });
-<<<<<<< HEAD
   win = new BrowserWindow({width:1400,height:980,minWidth:840,minHeight:640,title:'EventTrail',...windowFrame(nativeTheme.shouldUseDarkColors),show:false,autoHideMenuBar:true,icon:path.join(root,'public','app-icon.png'),webPreferences:{preload:path.join(root,'desktop','preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
   nativeTheme.on('updated',() => updateWindowAppearance(win,nativeTheme.shouldUseDarkColors));
-=======
-  win = new BrowserWindow({width:1400,height:980,minWidth:840,minHeight:640,title:'EventTrail',backgroundColor:'#e8e5e0',show:false,autoHideMenuBar:true,icon:path.join(root,'public','app-icon.png'),webPreferences:{preload:path.join(root,'desktop','preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
->>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
   win.webContents.on('will-prevent-unload', event => {
     const choice=dialog.showMessageBoxSync(win,{type:'question',title:'Unsaved diagnostic work',message:'Keep this work open?',detail:'The latest readings, evidence, action outcomes or notes have not been saved. Keep editing to save them on this PC.',buttons:['Keep editing','Discard and close'],defaultId:0,cancelId:0,noLink:true});
     if (choice===1) event.preventDefault();

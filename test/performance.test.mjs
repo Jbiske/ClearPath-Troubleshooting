@@ -8,7 +8,7 @@ import { analyzePerformance,comparePerformance,memoryUsed,diskFree } from '../li
 import { validatePerformanceAction,validatePerformanceScan,cleanupPathAllowed,validateCleanupManifest } from '../lib/performance-policy.mjs';
 import { createPerformanceService,validatePerformanceHistory } from '../lib/performance-service.mjs';
 import { buildPerformanceReport } from '../public/performance-report.js';
-import { buildCollector } from '../scripts/build-collector.mjs';
+import { buildPerformance } from '../scripts/build-collector.mjs';
 import { runNative } from '../lib/native-runner.mjs';
 const root='C:\\Users\\sample-user\\AppData\\Local\\Temp';
 const manifest=()=>({root,files:[{path:root+'\\example.tmp',identity:'000000010000000200000003',size:100,modifiedTicks:'639000000000000000',createdTicks:'639000000000000000'}],eligibleBytes:100,minimumAgeDays:7});
@@ -38,6 +38,42 @@ test('long uptime, normal updates and temp volume never imply a bottleneck or in
   assert.equal(card(data,'uptime').status,'healthy');assert.match(card(data,'uptime').explanation,/alone does not/);
   assert.equal(card(data,'updates').status,'healthy');assert.equal(card(data,'temp').status,'healthy');assert.equal(card(data,'health').status,'unavailable');
 });
+test('permission failures qualify retained readings and never certify missing sources',()=>{
+  const data=performanceFixture();
+  const denied='Windows denied access with the current permissions. No elevation was requested.';
+  data.updates={available:false,error:denied};
+  data.startup.errors=['Run key: '+denied];
+  data.storage.activitySamples=[];
+  data.storage.activityErrors=[denied];
+  data.restart.errors=[denied];
+  for(const id of ['updates','startup','activity']) {
+    assert.equal(card(data,id).status,'unavailable');
+    assert.match(card(data,id).explanation,/denied access/);
+  }
+  assert.doesNotMatch(card(data,'updates').explanation,/No failed/);
+  assert.match(card(data,'startup').reading,/1 common startup/);
+  assert.equal(card(data,'capacity').status,'attention');
+  assert.equal(card(data,'restart').status,'attention');
+  assert.match(card(data,'restart').explanation,/denied access/);
+});
+test('incomplete performance sources preserve warnings and avoid healthy conclusions',()=>{
+  const data=performanceFixture();
+  data.updates.capped=true;
+  data.health.disks.push({HealthStatus:5});
+  data.temp.cancelled=true;
+  data.startup.capped=true;
+  assert.equal(card(data,'updates').status,'attention');
+  data.updates.events=[{eventId:19}];
+  assert.equal(card(data,'updates').status,'unavailable');
+  assert.match(card(data,'updates').reading,/1 successful/);
+  assert.match(card(data,'updates').explanation,/limit/);
+  assert.equal(card(data,'health').status,'unavailable');
+  data.health.disks[0].HealthStatus=2;
+  assert.equal(card(data,'health').status,'investigate');
+  assert.equal(card(data,'temp').status,'unavailable');
+  assert.equal(card(data,'temp').measurement,null);
+  assert.equal(card(data,'startup').status,'unavailable');
+});
 test('pending file renames remain weaker context than servicing reboot indicators',()=>{
   const data=performanceFixture();data.restart.state='possible';assert.match(card(data,'restart').explanation,/do not by themselves prove/);
   data.restart.state='unavailable';assert.equal(card(data,'restart').status,'unavailable');
@@ -66,6 +102,20 @@ test('cleanup policy rejects traversal, root-prefix collisions, streams, devices
   for(const value of [root+'\\..\\old.tmp',root+'-other\\old.tmp',root+'\\file.tmp:stream','\\\\?\\C:\\Temp\\old.tmp','C:\\Windows\\old.tmp',root+'\\a\\..\\old.tmp',root+'\\file.exe',root+'\\a.\\old.tmp',root+'\\a \\old.tmp'])assert.equal(cleanupPathAllowed(root,value),false,value);
   assert.equal(validateCleanupManifest(manifest(),root).files.length,1);
   const invalid=manifest();invalid.files[0].modifiedTicks=639000000000000000;assert.throws(()=>validateCleanupManifest(invalid,root));
+});
+test('confirmation uses only exact, safe cleanup totals and the approved minimum age',()=>{
+  for(const eligibleBytes of [undefined,0,101,'100',Infinity]) {
+    assert.throws(()=>validateCleanupManifest({...manifest(),eligibleBytes},root),/total/);
+  }
+  assert.throws(()=>validateCleanupManifest({...manifest(),minimumAgeDays:1},root),/age/);
+  const duplicate=manifest();
+  duplicate.files.push({...duplicate.files[0],path:duplicate.files[0].path.toUpperCase()});
+  duplicate.eligibleBytes=200;
+  assert.throws(()=>validateCleanupManifest(duplicate,root),/candidate/);
+  const tooLarge=manifest();
+  tooLarge.files.push({...tooLarge.files[0],path:root+'\\more.tmp',size:Number.MAX_SAFE_INTEGER});
+  tooLarge.eligibleBytes=Number.MAX_SAFE_INTEGER+100;
+  assert.throws(()=>validateCleanupManifest(tooLarge,root),/total/);
 });
 test('cleanup uses an authoritative expiring manifest and native confirmation before execution',async()=>{
   const calls=[];let confirm=false,time=0;
@@ -100,16 +150,16 @@ test('performance IPC remains narrow and inherits existing main-frame sender val
   assert.match(main,/event.senderFrame !== win.webContents.mainFrame/);assert.match(main,/event.senderFrame.url !== entryUrl/);
 });
 test('native Windows collector contracts, cleanup safety and CPU calculations',{skip:process.platform!=='win32'},async()=>{
-  const executable=await buildCollector({tests:true});
+  const executable=await buildPerformance({tests:true});
   const run=()=>promisify(execFile)(executable,[],{windowsHide:true,timeout:30000});let execution;
   try { execution=await run(); } catch(error) { if(error.code!=='UNKNOWN')throw error;await new Promise(resolve=>setTimeout(resolve,300));execution=await run(); }
   const result=JSON.parse(execution.stdout.trim());assert.equal(result.failed,0,JSON.stringify(result));assert.ok(result.passed>=12);
 });
 test('native cancellation returns a partial observation without running cleanup',{skip:process.platform!=='win32'},async()=>{
-  const executable=await buildCollector();const controller=new AbortController();const operation=runNative(executable,{operation:'performance.collect'},{signal:controller.signal});setTimeout(()=>controller.abort(),300);const result=await operation;assert.equal(result.cancelled,true);
+  const executable=await buildPerformance();const controller=new AbortController();const operation=runNative(executable,{operation:'performance.collect'},{signal:controller.signal});setTimeout(()=>controller.abort(),300);const result=await operation;assert.equal(result.cancelled,true);
 });
 test('native operation validation rejects unknown and injected arguments',{skip:process.platform!=='win32'},async()=>{
-  const executable=await buildCollector();
+  const executable=await buildPerformance();
   await assert.rejects(runNative(executable,{operation:'exec',command:'echo unsafe'}),/Unexpected operation argument|Unsupported operation/);
   await assert.rejects(runNative(executable,{operation:'temp.clean'}),/manifest is required/);
   await assert.rejects(runNative(executable,{operation:'performance.collect',path:'C:\\Windows'}),/Unexpected operation argument/);

@@ -16,11 +16,7 @@
       <button class="nav-item" data-view="evidence"><span data-icon="layers"></span><span>Evidence</span><span id="nav-count" class="nav-count" hidden>0</span></button>
       <button class="nav-item" data-view="history"><span data-icon="history"></span><span>Saved</span></button>
     </nav>
-<<<<<<< HEAD
-    <div class="sidebar-bottom"><label class="theme-control" for="theme-select">Appearance<select id="theme-select"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label><span class="local-label"><span data-icon="lock"></span>Only on this PC</span><button id="how-button" class="text-button">How it works</button><span id="version" class="version">Desktop · v0.6</span></div>
-=======
-    <div class="sidebar-bottom"><span class="local-label"><span data-icon="lock"></span>Only on this PC</span><button id="how-button" class="text-button">How it works</button><span id="version" class="version">Desktop · v0.7</span></div>
->>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
+    <div class="sidebar-bottom"><label class="theme-control" for="theme-select">Appearance<select id="theme-select"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label><span class="local-label"><span data-icon="lock"></span>Only on this PC</span><button id="how-button" class="text-button">How it works</button><span id="version" class="version">Desktop</span></div>
   </aside>
   <div class="app-shell">
     <header class="topbar"><div class="page-context"><span id="page-icon" data-icon="search"></span><strong id="page-name">Investigation</strong></div><span class="private-pill"><span data-icon="shield"></span>Read-only & local</span></header>
@@ -33,7 +29,7 @@
             <button type="button" id="general-mode" class="mode-choice active" aria-pressed="true" aria-controls="general-intro problem-fields"><span class="mode-symbol" data-icon="scan"></span><span class="mode-copy"><strong>General check</strong><span>Look for issues across this PC.</span></span><span class="choice-check" data-icon="check"></span></button>
             <button type="button" id="targeted-mode" class="mode-choice" aria-pressed="false" aria-controls="general-intro problem-fields"><span class="mode-symbol" data-icon="search"></span><span class="mode-copy"><strong>Specific problem</strong><span>Describe an issue and focus the scan.</span></span><span class="choice-check" data-icon="check"></span></button>
           </div>
-          <p id="general-intro" class="general-intro">Checks applications, Windows Update, networking, and system events. No description needed.</p>
+          <p id="general-intro" class="general-intro">Checks device health, applications, Windows Update, networking, and system events.</p>
           <div id="problem-fields" hidden><label class="problem-label" for="problem">What’s going wrong?</label><textarea id="problem" maxlength="2000" rows="3" placeholder="For example, Outlook closes whenever I open an attachment." disabled></textarea></div>
           <div class="timing-row">
             <label id="time-mode-control" hidden>When did it happen?<select id="time-mode"><option value="lookback">Recently</option><option value="incident">Around a specific time</option></select></label>

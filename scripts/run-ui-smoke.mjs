@@ -20,7 +20,8 @@ if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND
       const child = spawn(require('electron'), [path.join(root, 'scripts', 'ui-smoke.cjs'), temporary], {
         cwd:root, env:environment, stdio:'inherit', windowsHide:true,
       });
-      const timeout = setTimeout(() => { child.kill(); reject(new Error('UI smoke checks timed out after 60 seconds.')); }, 60_000);
+      // The combined investigation, health and performance suites capture multiple window sizes.
+      const timeout = setTimeout(() => { child.kill(); reject(new Error('UI smoke checks timed out after 120 seconds.')); }, 120_000);
       child.once('error', error => { clearTimeout(timeout); reject(error); });
       child.once('exit', code => { clearTimeout(timeout); resolve(code ?? 1); });
     });

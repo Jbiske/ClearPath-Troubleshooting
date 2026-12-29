@@ -37,7 +37,7 @@ const collectionErrorDescriptions={
   'snapshot-unavailable':'The configuration snapshot could not be read.',
   'snapshot-timeout':'The configuration query exceeded its time limit; only completed records were retained.',
   'snapshot-incomplete':'Some configuration fields were unavailable or incomplete; retained values remain available.',
-  'powershell-missing':'The earlier PowerShell collector could not be found.'
+  'powershell-missing':'Windows PowerShell could not be found.'
 };
 
 // Derive this from retained data as well as status so older saved reports remain usable.

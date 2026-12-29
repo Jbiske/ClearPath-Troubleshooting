@@ -1,6 +1,6 @@
 # EventTrail 0.8 Performance
 
-Performance adds a native short-observation workflow for the helpdesk complaint "my computer is slow." It preserves the existing event investigations, schema-v2 history, device-health views, themes, evidence drawers and export controls. This checkout contained PowerShell collectors, not an existing C# project, so the C# performance collector is a separate executable.
+Performance adds a native short-observation workflow for the helpdesk complaint "my computer is slow." It preserves the existing event investigations, schema-v2 history, device-health views, themes, evidence drawers and export controls. The .NET Framework helper remains separate from the read-only .NET 10 investigation executable. See [ADR 001](adr-001-collection.md).
 
 ## Workflow
 
@@ -53,7 +53,7 @@ Performance history is separate from investigations: `performance.json`, atomic 
 
 ## Files
 
-New native files: `collector/Program.cs`, `PerformanceCollector.cs`, `NativeFiles.cs`, `SafeTemp.cs`, `app.manifest`, `EventTrail.Collector.csproj`, and `tests/NativeTests.cs`.
+The performance helper uses `collector/performance/Program.cs`, `PerformanceCollector.cs`, `NativeFiles.cs`, `SafeTemp.cs`, `app.manifest`, `performance/EventTrail.Performance.csproj`, and `tests/NativeTests.cs`.
 
 New application modules: `lib/native-runner.mjs`, `performance-analysis.mjs`, `performance-policy.mjs`, `performance-service.mjs`; `public/performance.js`, `performance.css`, `performance-report.js`; `scripts/build-collector.mjs`.
 
@@ -72,7 +72,7 @@ npm run test:ui
 npm run build
 ```
 
-Windows x64 and .NET Framework 4.8 are required. The build uses the Windows Framework C# compiler and standard Windows libraries, without NuGet or a .NET SDK. The native executable has an asInvoker manifest. Production packaging includes only the collector executable/config, not its test executable. The project file supports Framework MSBuild; the Node build script is the reproducible app build entry point. Non-Windows runs skip Windows-native test cases and cannot validate native behavior.
+Build on Windows x64 with the .NET 10 SDK pinned in `global.json` and locked Framework reference assemblies. The performance executable runs asInvoker on .NET Framework 4.8. Its executable and configuration ship beside the investigation helper. Production packaging excludes native test binaries. Run `npm.cmd run smoke:bundle` after packaging. See [current results](stabilization.md) for test scope and pending VM checks.
 
 Automated coverage includes calculations, thresholds, unknown readings, pending-restart interpretation, ranking, comparison identity, report redaction, operation validation, IPC scope, confirmation/expiry, serial jobs, cancellation, permission/locked/changed files, traversal, hard links, junction rejection and existing investigation workflows. Native filesystem tests operate on generated fixtures; UI tests use an isolated profile and stubbed native operations.
 

@@ -1,14 +1,73 @@
-# Loaded by system.ps1 after common.ps1. Each source fails independently.
+# Current device snapshots only. The .NET investigation collector owns System and Setup events.
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$WarningPreference='SilentlyContinue'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$coverage=[Collections.Generic.List[object]]::new()
+$snapshots=[Collections.Generic.List[object]]::new()
+
+function Add-HealthIssue {
+    param([Management.Automation.ErrorRecord]$Failure)
+    $exception=$Failure.Exception
+    $code='snapshot-unavailable'
+    if ($Failure.CategoryInfo.Category -eq 'PermissionDenied' -or $exception -is [UnauthorizedAccessException] -or
+        $exception.HResult -in @(0x80070005,0x80070522,0x80041003) -or
+        ($exception -is [Microsoft.Management.Infrastructure.CimException] -and $exception.StatusCode -eq 'AccessDenied')) {
+        $code='permission-denied'
+    } elseif ($Failure.CategoryInfo.Category -eq 'OperationTimeout' -or $exception -is [TimeoutException]) {
+        $code='snapshot-timeout'
+    }
+    $issues.Add([pscustomobject]@{code=$code;nativeCode=$Failure.FullyQualifiedErrorId;detail=$exception.Message})
+}
+
+function Read-ClearpathSnapshot {
+    param([string]$Name,[scriptblock]$Read)
+    $issues=[Collections.Generic.List[object]]::new()
+    $rows=[Collections.Generic.List[object]]::new()
+    $limit=256
+    try {
+        & $Read | Select-Object -First ($limit+1) | ForEach-Object { $rows.Add($_) }
+    } catch { Add-HealthIssue $_ }
+    $capped=$rows.Count -gt $limit
+    if ($capped) { $rows.RemoveAt($limit) }
+
+    $entry=[ordered]@{moduleId='system';name=$Name;kind='snapshot';status='read';count=$rows.Count;limit=$limit;capped=$capped}
+    if ($issues.Count) {
+        $entry.status=if ($rows.Count) { 'partial' } else { 'unavailable' }
+        $issue=$issues | Where-Object code -eq 'permission-denied' | Select-Object -First 1
+        if (!$issue) { $issue=$issues[0] }
+        if ($rows.Count -and $issue.code -eq 'snapshot-unavailable') { $issue.code='snapshot-incomplete' }
+        $message=switch ($issue.code) {
+            'permission-denied' { 'Windows denied access to one or more fields in this snapshot.' }
+            'snapshot-timeout' { 'A device health query exceeded its time limit.' }
+            'snapshot-incomplete' { 'Some device health fields were unavailable. Retained values remain available.' }
+            default { 'This device health snapshot could not be read.' }
+        }
+        $entry.error=[pscustomobject]@{code=$issue.code;message=$message;nativeCode=$issue.nativeCode;detail=$issue.detail}
+    }
+    if ($capped) { $entry.status='partial'; $entry.reason='The snapshot record limit was reached.' }
+    $coverage.Add([pscustomobject]$entry)
+    $snapshots.Add([pscustomobject]@{moduleId='system';name=$Name;collectedAt=[DateTime]::UtcNow.ToString('o');historical=$false;details=$rows.ToArray()})
+}
+
 Read-ClearpathSnapshot -Name 'Device inventory' -Read {
-    $computer=Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 5
-    $os=Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5
-    $bios=Get-CimInstance Win32_BIOS -OperationTimeoutSec 5
-    $cpu=@(Get-CimInstance Win32_Processor -OperationTimeoutSec 5 | ForEach-Object { $_.Name.Trim() })
+    $computer=$null; $os=$null; $bios=$null; $cpu=@()
+    try { $computer=Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 5 } catch { Add-HealthIssue $_ }
+    try { $os=Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 } catch { Add-HealthIssue $_ }
+    try { $bios=Get-CimInstance Win32_BIOS -OperationTimeoutSec 5 } catch { Add-HealthIssue $_ }
+    try { $cpu=@(Get-CimInstance Win32_Processor -OperationTimeoutSec 5 | ForEach-Object { $_.Name.Trim() }) } catch { Add-HealthIssue $_ }
     $graphics=@(); $graphicsError=$null
-    try { $graphics=@(Get-CimInstance Win32_VideoController -OperationTimeoutSec 5 | ForEach-Object { $_.Name }) } catch { $graphicsError=$_.Exception.Message }
+    try { $graphics=@(Get-CimInstance Win32_VideoController -OperationTimeoutSec 5 | ForEach-Object { $_.Name }) } catch { Add-HealthIssue $_; $graphicsError=$_.Exception.Message }
+    if (!$computer -and !$os -and !$bios -and !$cpu.Count -and !$graphics.Count) {
+        if (!$issues.Count) { throw 'The device inventory providers returned no records.' }
+        return
+    }
     $build=[string]$os.BuildNumber
-    try { $revision=Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name UBR; $build+='.'+[string]$revision } catch {}
-    [pscustomobject]@{Manufacturer=$computer.Manufacturer;Model=$computer.Model;Processor=$cpu;MemoryBytes=$computer.TotalPhysicalMemory;OSVersion=$os.Version;OSBuild=$build;BiosVersion=$bios.SMBIOSBIOSVersion;VideoControllers=$graphics;GraphicsError=$graphicsError;LastBootTime=$os.LastBootUpTime.ToUniversalTime().ToString('o')}
+    if ($build) {
+        try { $revision=Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name UBR; $build+='.'+[string]$revision } catch { Add-HealthIssue $_ }
+    }
+    $lastBoot=if ($os.LastBootUpTime) { $os.LastBootUpTime.ToUniversalTime().ToString('o') }
+    [pscustomobject]@{Manufacturer=$computer.Manufacturer;Model=$computer.Model;Processor=$cpu;MemoryBytes=$computer.TotalPhysicalMemory;OSVersion=$os.Version;OSBuild=$build;BiosVersion=$bios.SMBIOSBIOSVersion;VideoControllers=$graphics;GraphicsError=$graphicsError;LastBootTime=$lastBoot}
 }
 
 Read-ClearpathSnapshot -Name 'Battery health' -Read {
@@ -17,9 +76,9 @@ Read-ClearpathSnapshot -Name 'Battery health' -Read {
     # Match capacity and cycle records by InstanceName, never by array position.
     $batteryErrors=[Collections.Generic.List[string]]::new()
     $static=@(); $full=@(); $cycles=@()
-    try { $static=@(Get-CimInstance -Namespace root/wmi -ClassName BatteryStaticData -OperationTimeoutSec 5) } catch { $batteryErrors.Add('Design capacity: '+$_.Exception.Message) }
-    try { $full=@(Get-CimInstance -Namespace root/wmi -ClassName BatteryFullChargedCapacity -OperationTimeoutSec 5) } catch { $batteryErrors.Add('Full-charge capacity: '+$_.Exception.Message) }
-    try { $cycles=@(Get-CimInstance -Namespace root/wmi -ClassName BatteryCycleCount -OperationTimeoutSec 5) } catch { $batteryErrors.Add('Cycle count: '+$_.Exception.Message) }
+    try { $static=@(Get-CimInstance -Namespace root/wmi -ClassName BatteryStaticData -OperationTimeoutSec 5) } catch { Add-HealthIssue $_; $batteryErrors.Add('Design capacity: '+$_.Exception.Message) }
+    try { $full=@(Get-CimInstance -Namespace root/wmi -ClassName BatteryFullChargedCapacity -OperationTimeoutSec 5) } catch { Add-HealthIssue $_; $batteryErrors.Add('Full-charge capacity: '+$_.Exception.Message) }
+    try { $cycles=@(Get-CimInstance -Namespace root/wmi -ClassName BatteryCycleCount -OperationTimeoutSec 5) } catch { Add-HealthIssue $_; $batteryErrors.Add('Cycle count: '+$_.Exception.Message) }
     $needsReport=!$static.Count -or @($static | Where-Object { !$_.DesignedCapacity -or $_.DesignedCapacity -eq [uint32]::MaxValue }).Count -gt 0
     foreach ($item in $static) { if (@($full | Where-Object { $_.InstanceName -eq $item.InstanceName -and $_.FullChargedCapacity -gt 0 -and $_.FullChargedCapacity -lt [uint32]::MaxValue }).Count -ne 1) { $needsReport=$true } }
     if ($needsReport) {
@@ -58,7 +117,7 @@ Read-ClearpathSnapshot -Name 'Battery health' -Read {
             })
             $converted
             return
-        } catch { $batteryErrors.Add('Battery report fallback: '+$_.Exception.Message) }
+        } catch { Add-HealthIssue $_; $batteryErrors.Add('Battery report fallback: '+$_.Exception.Message) }
         finally { if ([IO.File]::Exists($reportPath)) { [IO.File]::Delete($reportPath) } }
     }
     if (!$static.Count) {
@@ -92,7 +151,16 @@ Read-ClearpathSnapshot -Name 'Storage health' -Read {
     $disks=@(Get-PhysicalDisk -ErrorAction Stop)
     foreach ($disk in $disks) {
         $counter=$null; $counterError=$null
-        try { $counter=$disk | Get-StorageReliabilityCounter -ErrorAction Stop } catch { $counterError=$_.Exception.Message }
+        try { $counter=$disk | Get-StorageReliabilityCounter -ErrorAction Stop } catch { Add-HealthIssue $_; $counterError=$_.Exception.Message }
         [pscustomobject]@{Id=if ($disk.UniqueId) { [string]$disk.UniqueId } else { 'device-'+$disk.DeviceId };Name=$disk.FriendlyName;MediaType=[string]$disk.MediaType;BusType=[string]$disk.BusType;SizeBytes=$disk.Size;HealthStatus=[string]$disk.HealthStatus;OperationalStatus=@($disk.OperationalStatus | ForEach-Object { [string]$_ });Wear=$counter.Wear;Temperature=$counter.Temperature;PowerOnHours=$counter.PowerOnHours;ReadErrorsUncorrected=$counter.ReadErrorsUncorrected;WriteErrorsUncorrected=$counter.WriteErrorsUncorrected;CounterError=$counterError}
     }
 }
+
+[pscustomobject]@{
+    protocolVersion=1
+    moduleId='system'
+    device=[pscustomobject]@{name=$env:COMPUTERNAME;os='Windows'}
+    events=@()
+    coverage=$coverage.ToArray()
+    snapshots=$snapshots.ToArray()
+} | ConvertTo-Json -Depth 12 -Compress

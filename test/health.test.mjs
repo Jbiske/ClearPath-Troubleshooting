@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { selectModules } from '../lib/modules.mjs';
+import { parseHealthResult, HEALTH_SOURCES } from '../lib/collector-runner.mjs';
 
 const input={mode:'general',problemDescription:'',hours:24};
 const snapshot=(session,name)=>session.snapshots.find(s=>s.name === name);
@@ -127,9 +128,18 @@ test('health markup escapes source strings and exports preserve snapshots withou
   assert.doesNotMatch(buildShareReport(session),/FullChargedCapacity|sample-battery|sample-drive/);
 });
 
+async function healthFixture(...args) {
+  const {stdout}=await promisify(execFile)(path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-File',fileURLToPath(new URL('./health-collector-fixture.ps1',import.meta.url)),...args],{windowsHide:true,shell:false,timeout:15000});
+  return parseHealthResult(stdout);
+}
+
 test('offline Windows collector joins battery identities, retains partial readings, and includes Windows revision',{skip:process.platform !== 'win32'},async()=>{
-  const {stdout}=await promisify(execFile)(path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-File',fileURLToPath(new URL('./health-collector-fixture.ps1',import.meta.url))],{windowsHide:true,timeout:15000});
-  const sources=JSON.parse(stdout.replace(/^\uFEFF/,''));
+  const {snapshots:sources,coverage}=await healthFixture();
+  assert.deepEqual(coverage.map(source=>source.name), HEALTH_SOURCES);
+  assert.deepEqual(coverage.map(source=>source.status), ['partial','read','read','partial']);
+  const health=deviceHealth({snapshots:sources,collectionCoverage:coverage});
+  assert.equal(health.disks.partial,true);
+  assert.equal(health.disks.items[0].HealthStatus,'Healthy');
   const inventory=sources.find(s=>s.name === 'Device inventory').details[0];
   assert.equal(inventory.OSBuild,'26100.123');
   assert.match(inventory.GraphicsError,/unavailable/);
@@ -145,4 +155,31 @@ test('offline Windows collector joins battery identities, retains partial readin
   assert.equal(disk.HealthStatus,'Healthy');
   assert.equal(disk.Wear,null);
   assert.match(disk.CounterError,/unavailable/);
+});
+
+test('denied battery query is distinguished from an absent battery and other providers continue',{skip:process.platform !== 'win32'},async()=>{
+  const {snapshots,coverage}=await healthFixture('-DenyBattery','-DenyBios');
+  const battery=coverage.find(source=>source.name==='Battery health');
+  assert.equal(battery.status,'unavailable');
+  assert.equal(battery.error.code,'permission-denied');
+  assert.equal(coverage.find(source=>source.name==='Storage space').status,'read');
+  assert.equal(coverage.find(source=>source.name==='Storage health').error.code,'snapshot-incomplete');
+  const health=deviceHealth({snapshots,collectionCoverage:coverage});
+  assert.equal(health.batteries.available,false);
+  assert.equal(coverage.find(source=>source.name==='Device inventory').error.code,'permission-denied');
+  assert.equal(health.inventory.items[0].BiosVersion,null);
+  assert.equal(health.inventory.items[0].OSBuild,'26100.123');
+  assert.equal(health.volumes.items[0].freePercent,0);
+});
+
+test('partial snapshot evidence is retained without implying a drive was removed',()=>{
+  const previous=demo(input);
+  snapshot(previous,'Storage health').details.push({Id:'second-disk',Name:'Second disk'});
+  const current=structuredClone(previous);
+  snapshot(current,'Storage health').details.pop();
+  current.collectionCoverage.find(c=>c.name==='Storage health').status='partial';
+  assert.equal(deviceHealth(current).disks.items.length,1);
+  const comparison=compareDeviceSnapshots(current,previous);
+  assert.equal(comparison.changes.some(c=>c.label==='Second disk'),false);
+  assert.ok(comparison.limitations.some(value=>value.includes('incomplete coverage')));
 });

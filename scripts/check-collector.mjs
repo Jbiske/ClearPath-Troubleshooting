@@ -5,13 +5,15 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { COLLECTOR_FILENAME, runCollector } from '../lib/collector-runner.mjs';
+import { runCollector, runModule, HEALTH_SOURCES } from '../lib/collector-runner.mjs';
+import { collectorPaths, COLLECTOR_FILES, PROTOCOL_VERSION } from '../lib/collector-contract.mjs';
 import { MODULES, moduleById } from '../lib/modules.mjs';
 
 const execute = promisify(execFile);
 const root = fileURLToPath(new URL('../', import.meta.url));
-const collectorDirectory = path.join(root, 'artifacts', 'collector', 'win-x64');
-const executable = path.join(collectorDirectory, COLLECTOR_FILENAME);
+const packaged = process.argv.includes('--bundled');
+const resources = packaged ? path.join(root, 'release-desktop', 'win-unpacked', 'resources') : undefined;
+const { directory:collectorDirectory, investigation:executable } = collectorPaths(root, resources);
 const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 const eventSources = {
   applications:['Application warnings and failures','Application crash reporting','Installer outcomes'],
@@ -44,6 +46,7 @@ function limitedText(value, limit) { return typeof value === 'string' && value.l
 
 function validateResult(result, module, timeWindow) {
   const prefix = `${module.id}:`;
+  ensure(result.protocolVersion === PROTOCOL_VERSION, prefix+'protocol-version');
   ensure(result.moduleId === module.id && object(result.device) && typeof result.device.name === 'string' && typeof result.device.os === 'string', prefix+'module-device-schema');
   ensure(Array.isArray(result.events) && Array.isArray(result.coverage) && Array.isArray(result.snapshots), prefix+'collection-arrays');
   const coverage = new Map();
@@ -95,6 +98,28 @@ function validateResult(result, module, timeWindow) {
   return {module:module.id,events:result.events.length,eventSources:eventSources[module.id].length,snapshots:snapshots.size,read:sources.filter(source => source.status === 'read').length,partial:sources.filter(source => source.status === 'partial').length,unavailable:sources.filter(source => source.status === 'unavailable').length,capped:sources.filter(source => source.capped).length};
 }
 
+function validateSystem(data, module, timeWindow) {
+  const events = data.coverage.filter(source => source.kind !== 'snapshot');
+  const counts = validateResult({...data, coverage:events, snapshots:[]}, module, timeWindow);
+  const health = data.coverage.filter(source => source.kind === 'snapshot');
+  ensure(health.length === HEALTH_SOURCES.length && HEALTH_SOURCES.every(name => health.some(s => s.name === name)), 'health-source-coverage');
+  for (const source of health) {
+    if (source.status === 'error') {
+      // A local script policy may withhold all four snapshots. A corrupt or
+      // missing bundle is still a failed check, even if both event logs worked.
+      ensure(['collector-blocked','collector-access-denied','powershell-missing'].includes(source.error?.code), 'health-helper-failed');
+      counts.unavailable++;
+    } else {
+      const snapshot = data.snapshots.find(item => item.name === source.name);
+      ensure(snapshot && utc(snapshot.collectedAt) && snapshot.historical === false &&
+        source.count === snapshot.details.length && source.limit === 256 && source.count <= source.limit, 'health-snapshot-shape');
+      counts[source.status]++;
+      if (source.capped) counts.capped++;
+    }
+  }
+  return {...counts, snapshots:data.snapshots.length, healthSources:health.length};
+}
+
 async function powershellJson(command, environment = {}) {
   const encoded = Buffer.from(command,'utf16le').toString('base64');
   const {stdout} = await execute(powershell,['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',encoded],{windowsHide:true,shell:false,encoding:'utf8',timeout:30000,maxBuffer:1024*1024,env:{...process.env,...environment}});
@@ -118,11 +143,11 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 $raw=& $env:EVENTTRAIL_CHECK_COLLECTOR '--self-test'
 if ($LASTEXITCODE -ne 0) { throw 'Native collector self-test failed.' }
 $self=$raw | ConvertFrom-Json
-if (-not $self.success) { throw 'Native collector did not report self-test success.' }
+if (-not $self.success -or $self.protocolVersion -ne ${PROTOCOL_VERSION}) { throw 'Native collector did not report compatible self-test success.' }
 $raw=& $env:EVENTTRAIL_CHECK_COLLECTOR '--module' 'applications' '--start-utc' $env:EVENTTRAIL_CHECK_START '--end-utc' $env:EVENTTRAIL_CHECK_END
 if ($LASTEXITCODE -ne 0) { throw 'Native applications collection failed under Restricted policy.' }
 $live=$raw | ConvertFrom-Json
-if ($live.moduleId -ne 'applications' -or @($live.coverage).Count -ne 3 -or @($live.snapshots).Count -ne 0) { throw 'Restricted live collection returned an unexpected module schema.' }
+if ($live.protocolVersion -ne ${PROTOCOL_VERSION} -or $live.moduleId -ne 'applications' -or @($live.coverage).Count -ne 3 -or @($live.snapshots).Count -ne 0) { throw 'Restricted live collection returned an unexpected module schema.' }
 $start=[DateTimeOffset]::Parse($env:EVENTTRAIL_CHECK_START)
 $end=[DateTimeOffset]::Parse($env:EVENTTRAIL_CHECK_END)
 foreach ($event in @($live.events)) {
@@ -185,7 +210,7 @@ async function cancellationCheck(timeWindow) {
 async function main() {
   ensure(process.platform === 'win32','windows-required');
   stage = 'published-collector';
-  await access(executable);
+  for (const file of COLLECTOR_FILES) await access(path.join(collectorDirectory, file));
   stage = 'execution-policy-before';
   const before = await powershellJson(policyQuery);
   ensure(before.elevated === false,'standard-permissions-required');
@@ -208,13 +233,13 @@ async function main() {
     const missingRoot = path.join(os.tmpdir(),`eventtrail-no-dotnet-${randomUUID()}`);
     const {stdout} = await execute(executable,['--self-test'],{windowsHide:true,shell:false,encoding:'utf8',timeout:30000,maxBuffer:1024*1024,env:{...process.env,DOTNET_ROOT:missingRoot,DOTNET_ROOT_X64:missingRoot,'DOTNET_ROOT(x86)':missingRoot,DOTNET_MULTILEVEL_LOOKUP:'0'}});
     const bundled = parseJson(stdout,'bundled-runtime-json');
-    ensure(bundled.success === true && Number.isInteger(bundled.tests) && bundled.tests > 0,'bundled-runtime-native-self-test');
+    ensure(bundled.protocolVersion === PROTOCOL_VERSION && bundled.success === true && Number.isInteger(bundled.tests) && bundled.tests > 0,'bundled-runtime-native-self-test');
     bundledTests = bundled.tests;
 
     for (const module of MODULES) {
       stage = `live-${module.id}`;
-      const data = await runCollector(collectorDirectory,module,timeWindow);
-      const counts = validateResult(data,module,timeWindow);
+      const data = await runModule(collectorDirectory,module,timeWindow);
+      const counts = module.id === 'system' ? validateSystem(data,module,timeWindow) : validateResult(data,module,timeWindow);
       moduleCounts.push(counts);
       console.log(JSON.stringify({check:'live-module',...counts}));
     }

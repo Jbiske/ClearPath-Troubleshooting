@@ -8,11 +8,11 @@ if exist "release-desktop\win-unpacked\Clearpath.exe" (
   start "" "release-desktop\win-unpacked\Clearpath.exe"
   exit /b 0
 )
-if exist "node_modules\electron\dist\electron.exe" (
-  start "" "node_modules\electron\dist\electron.exe" "."
-  exit /b 0
+if exist "node_modules\electron\package.json" (
+  call npm.cmd start
+  exit /b
 )
-echo Build Clearpath with npm install followed by npm run build,
+echo Build EventTrail with npm ci followed by npm run build,
 echo or run the portable executable from the release-desktop folder.
   pause
   exit /b 1

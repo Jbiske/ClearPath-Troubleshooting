@@ -1,5 +1,6 @@
-<<<<<<< HEAD
-# Windows validation - EventTrail 0.8.0
+# Windows validation
+
+Current results, reproduction steps and pending VM checks are in [stabilization](stabilization.md). The historical records below describe separate parent builds. Their requirements and counts apply only to the stated versions.
 
 ## EventTrail 0.8 Performance validation
 
@@ -12,6 +13,7 @@ The C#/.NET Framework 4.8 collector compiled successfully; all six existing Powe
 Portable and NSIS 0.8.0 builds completed. All 37 packaged production source files, both native executable/config resources and six PowerShell collectors were checked against the workspace. The native test executable is excluded from release resources. The initial NSIS generation encountered a transient Windows spawn UNKNOWN; a later build succeeded without changing application-control policy.
 
 See [Performance design, file inventory, safety contract and remaining validation](performance.md).
+
 ## EventTrail 0.6.2 drawer close fix
 
 December 5, 2026: 57 isolated UI checks passed. Event/finding drawers now reserve the native title-bar height and keep their close header visible when scrolled. Dialog controls explicitly opt out of window dragging, other dialogs reserve caption space, and long evidence identifiers wrap within the drawer. Regression checks cover the native caption boundary, visible hit target, closing back to Evidence, 840 x 640 windows, 125% zoom and a scrolled finding. Desktop and compact screenshots were visually reviewed.
@@ -43,8 +45,6 @@ Portable and NSIS Windows x64 0.6.0 builds completed. The production renderer/pr
 | Different device or sample/live evidence | Hardware comparison unavailable |
 | First sample repeat | Illustrative BIOS, OS build, driver, DNS and free-space differences |
 | Dark / light / system | Appearance switches without replacing the investigation and is remembered locally |
-=======
-# Windows validation · EventTrail 0.7.0
 
 ## EventTrail 0.7.0 glass interface checks
 
@@ -116,7 +116,6 @@ Executing the full installer and testing the new build on the originally affecte
 Run live comparisons only on an authorized device using existing logs and configuration. Do not deliberately crash applications, interrupt networking, change permissions or policies, or clear saved investigations for validation. On the affected device, launch from Explorer or a normal new session so it does not inherit the earlier temporary process-scope PowerShell workaround. Keep exported evidence local unless the user authorizes sharing it.
 
 The [Microsoft single-file deployment documentation](https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/) explains self-contained runtime packaging and architecture-specific binaries. A successful helper self-test verifies fixture logic, not the device's source permissions, provider schemas, or application-control policy.
->>>>>>> daa68f8c5c39f94a6385a364cd8b40dc24841fee
 
 ## Earlier EventTrail 0.5 checks
 

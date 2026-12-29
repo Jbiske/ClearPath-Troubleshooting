@@ -431,19 +431,16 @@ internal static class NetworkCollector
 
     private static CollectorError ToError(Exception error, string context)
     {
-        string nativeCode = error switch
-        {
-            ManagementException management => $"0x{unchecked((uint)management.ErrorCode):X8}",
-            Win32Exception win32 => win32.NativeErrorCode.ToString(CultureInfo.InvariantCulture),
-            _ => $"0x{unchecked((uint)error.HResult):X8}"
-        };
-        bool denied = error is UnauthorizedAccessException || error.HResult == unchecked((int)0x80070005) || error is ManagementException { ErrorCode: ManagementStatus.AccessDenied };
+        bool denied = CollectorError.IsPermissionDenied(error);
+        bool timedOut = CollectorError.IsTimeout(error);
         return new CollectorError
         {
-            Code = denied ? "permission-denied" : "snapshot-unavailable",
-            Message = denied ? "Permission denied while reading local network configuration." : "The local configuration source or property could not be read.",
+            Code = denied ? "permission-denied" : timedOut ? "snapshot-timeout" : "snapshot-unavailable",
+            Message = denied ? "Permission denied while reading local network configuration."
+                : timedOut ? "Reading local network configuration timed out."
+                : "The local configuration source or property could not be read.",
             Detail = $"{context}: {error.GetType().Name}: {error.Message}",
-            NativeCode = nativeCode
+            NativeCode = CollectorError.NativeCodeFor(error)
         };
     }
 
@@ -456,6 +453,16 @@ internal static class NetworkCollector
         MapProfile(output, row);
         Dictionary<string, object?> mapped = output.Records[0];
         if (mapped["Name"] is not null || mapped["NetworkCategory"] is not null || !Equals(mapped["NetworkCategoryValue"], 77U) || !Equals(mapped["IPv4Connectivity"], "Disconnected") || !Equals(mapped["IPv6Connectivity"], "Internet") || mapped["Limitations"] is not List<string> { Count: > 0 }) throw new InvalidOperationException("Profile mapping must retain unknown values and never invent network identity or connectivity.");
+        var result = new CollectorResult();
+        AddSnapshot("networking", result, "Denied", () => throw new Win32Exception(5));
+        AddSnapshot("networking", result, "Timed out", () => throw new TimeoutException());
+        output.Errors.Add(ToError(new IOException("WMI denied", unchecked((int)0x80041003)), "profile"));
+        AddSnapshot("networking", result, "Partial", () => output);
+        if (result.Coverage[0] is not { Status: "unavailable", Count: 0, Error.Code: "permission-denied", Error.NativeCode: "5" }
+            || result.Coverage[1] is not { Status: "unavailable", Count: 0, Error.Code: "snapshot-timeout" }
+            || result.Coverage[2] is not { Status: "partial", Count: 1, Error.Code: "permission-denied" }
+            || result.Snapshots.Count != 3)
+            throw new InvalidOperationException("Network coverage must distinguish missing and partial reads and preserve native failures.");
         string[] ipv4 = AddressStrings([IPAddress.Parse("192.0.2.1"), IPAddress.Parse("fe80::1%7"), IPAddress.Parse("192.0.2.1")], AddressFamily.InterNetwork);
         if (ipv4.Length != 1 || ipv4[0] != "192.0.2.1" || FormatLinkSpeed(null) is not null || FormatLinkSpeed(1_500_000_000) != "1.5 Gbps") throw new InvalidOperationException("Configuration address and link-speed formatting failed.");
     }

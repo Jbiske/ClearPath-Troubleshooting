@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
-import { collectorArguments, parseCollectorResult, runCollector, collectionError } from '../lib/collector-runner.mjs';
+import { collectorArguments, parseCollectorResult, runCollector, runModule, collectionError, EVENT_SOURCES, HEALTH_SOURCES } from '../lib/collector-runner.mjs';
+import { collectInvestigation } from '../lib/collect-investigation.mjs';
+import { PROTOCOL_VERSION } from '../lib/collector-contract.mjs';
 
 const module = {id:'applications'};
 const window = {start:'2026-10-25T12:00:00Z', end:'2026-10-25T13:00:00.000Z'};
-const result = {moduleId:'applications', device:{name:'FIXTURE',os:'Windows'}, events:[], coverage:[{name:'Application events',status:'read',count:0}], snapshots:[]};
+const read = (moduleId,name) => ({moduleId,name,status:'read',count:0,capped:false});
+const result = {protocolVersion:PROTOCOL_VERSION,moduleId:'applications',device:{name:'FIXTURE',os:'Windows'},events:[],coverage:EVENT_SOURCES.applications.map(name=>read('applications',name)),snapshots:[]};
 
 test('collector arguments allow only known modules and valid absolute UTC bounds', () => {
   assert.deepEqual(collectorArguments(module,window), ['--module','applications','--start-utc','2026-10-25T12:00:00.000Z','--end-utc','2026-10-25T13:00:00.000Z']);
@@ -42,18 +45,98 @@ test('collector protocol preserves valid empty coverage and rejects corrupt or m
   for (const value of ['not json','null',JSON.stringify({...result,moduleId:'networking'}),JSON.stringify({...result,coverage:[]}),JSON.stringify({...result,events:{}}),JSON.stringify({...result,device:null})]) {
     assert.throws(() => parseCollectorResult(value,'applications'),{code:'INVALID_COLLECTOR_OUTPUT'});
   }
+  const [source,...rest]=result.coverage;
+  for (const patch of [
+    {protocolVersion:undefined},{protocolVersion:2},{coverage:rest},{coverage:[source,source,...rest]},
+    {coverage:[{...source,count:1},...rest]},{coverage:[{...source,status:'unavailable'},...rest]},
+    {events:[{moduleId:'system',sourceName:source.name}]}
+  ]) assert.throws(() => parseCollectorResult(JSON.stringify({...result,...patch}),'applications'), {code:'INVALID_COLLECTOR_OUTPUT'});
 });
 
 test('native launch failures distinguish missing helper, security blocks, permission, and protocol errors', () => {
   assert.equal(collectionError({code:'ENOENT',message:'not found'}).code,'collector-missing');
   assert.equal(collectionError({win32Code:1260,message:'Policy restriction'}).code,'collector-blocked');
+  assert.equal(collectionError({win32Code:4551,message:'Localized text'}).code,'collector-blocked');
+  assert.equal(collectionError({code:'UNKNOWN',message:'An Application Control policy has blocked this file'}).code,'collector-blocked');
+  assert.equal(collectionError({code:'UNKNOWN',message:'spawn UNKNOWN'}).code,'collector-failed');
   assert.equal(collectionError({code:'UNKNOWN',message:'Windows cannot verify the digital signature for this file.'}).code,'collector-blocked');
   assert.equal(collectionError({code:'EACCES',message:'denied'}).code,'collector-access-denied');
+  assert.equal(collectionError({win32Code:5,message:'denied'}).code,'collector-access-denied');
+  assert.equal(collectionError({code:'ENOENT'},{health:true}).code,'powershell-missing');
+  assert.equal(collectionError({stderr:'PSSecurityException'},{health:true}).code,'collector-blocked');
+  assert.equal(collectionError({stderr:'Unknown error'},{health:true}).code,'collector-failed');
   assert.equal(collectionError({code:'INVALID_COLLECTOR_OUTPUT',message:'bad shape'}).code,'invalid-output');
   assert.equal(collectionError(new SyntaxError('broken JSON')).code,'invalid-output');
   const fallback = collectionError({code:1,stderr:'Unexpected native failure'});
   assert.equal(fallback.code,'collector-failed'); assert.equal(fallback.detail,'Unexpected native failure');
   assert.ok(!fallback.message.includes('PowerShell'));
+});
+
+const system = {...result,moduleId:'system',coverage:EVENT_SOURCES.system.map(name=>read('system',name))};
+const health = {...system,
+  coverage:HEALTH_SOURCES.map(name=>({...read('system',name),kind:'snapshot',count:1})),
+  snapshots:HEALTH_SOURCES.map(name=>({moduleId:'system',name,historical:false,collectedAt:window.end,details:[{Name:'Fixture'}]}))
+};
+const directory=path.join(os.tmpdir(),'EventTrail test','collector');
+const systemRequest={mode:'targeted',problemDescription:'Battery $(example) issue',hours:24};
+const collectSystem=execute=>collectInvestigation(directory,systemRequest,{
+  runner:(...args)=>runModule(...args,{platform:'win32',execute})
+});
+
+test('system collection runs only fixed event and health helpers and merges all six sources',async()=>{
+  const controller=new AbortController(),calls=[];
+  const combined=await runModule(directory,{id:'system',script:'other.ps1'},window,controller.signal,{
+    platform:'win32',execute:async(file,args,options)=>{
+      calls.push({file,args,options});
+      return {stdout:JSON.stringify(file.endsWith('powershell.exe')?health:system)};
+    }
+  });
+  assert.equal(calls.length,2);
+  const script=calls.find(call=>call.file.endsWith('powershell.exe'));
+  assert.deepEqual(script.args,['-NoProfile','-NonInteractive','-File',path.join(directory,'health.ps1')]);
+  for (const {options} of calls) {
+    assert.equal(options.signal,controller.signal);
+    assert.equal(options.shell,false);
+    assert.equal(options.windowsHide,true);
+    assert.equal(options.timeout,75000);
+  }
+  assert.deepEqual(combined.coverage.map(source=>source.name),[...EVENT_SOURCES.system,...HEALTH_SOURCES]);
+  assert.deepEqual(combined.snapshots,health.snapshots);
+});
+
+test('health policy failures preserve event evidence and mark every affected snapshot',async()=>{
+  const event={moduleId:'system',sourceName:EVENT_SOURCES.system[0],log:'System',provider:'Test',time:window.start,id:1,level:2,recordId:7};
+  const native=structuredClone(system);
+  native.events.push(event);
+  native.coverage[0].count=1;
+  const session=await collectSystem(async file=>{
+    if (file.endsWith('powershell.exe')) throw Object.assign(new Error('blocked'),{stderr:'PSSecurityException'});
+    return {stdout:JSON.stringify(native)};
+  });
+  assert.equal(session.status,'partial');
+  assert.equal(session.events.length,1);
+  const failed=session.collectionCoverage.filter(c=>c.error?.code==='collector-blocked');
+  assert.deepEqual(failed.map(c=>c.name),HEALTH_SOURCES);
+  assert.ok(failed.every(c=>c.kind==='snapshot'));
+});
+
+test('missing event helper does not discard health snapshots or imply historical coverage',async()=>{
+  const session=await collectSystem(async file=>{
+    if (file.endsWith('powershell.exe')) return {stdout:JSON.stringify(health)};
+    throw Object.assign(new Error('missing'),{code:'ENOENT'});
+  });
+  assert.equal(session.status,'partial');
+  assert.equal(session.collectionState.noDiagnosticEvidence,false);
+  assert.equal(session.snapshots.length,4);
+  assert.deepEqual(session.collectionCoverage.filter(c=>c.error?.code==='collector-missing').map(c=>c.name),EVENT_SOURCES.system);
+});
+
+test('mismatched executable and script versions fail closed for each system source',async()=>{
+  const session=await collectSystem(async file=>({stdout:JSON.stringify({...(file.endsWith('powershell.exe')?health:system),protocolVersion:0})}));
+  assert.equal(session.status,'failed');
+  assert.equal(session.moduleProgress[0].status,'failed');
+  assert.equal(session.collectionCoverage.length,6);
+  assert.ok(session.collectionCoverage.every(c=>c.error.code==='invalid-output'));
 });
 
 test('buffer overflow takes priority over killed flag and helper stderr is bounded', () => {
