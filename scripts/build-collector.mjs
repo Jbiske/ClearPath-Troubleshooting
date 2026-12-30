@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { access, copyFile, mkdir } from 'node:fs/promises';
+import { access, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectorPaths, COLLECTOR_FILES, HEALTH_FILENAME } from '../lib/collector-contract.mjs';
+import { collectorPaths, COLLECTOR_FILES } from '../lib/collector-contract.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const version = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version;
@@ -41,7 +41,6 @@ export async function buildCollector() {
   await mkdir(collectorOutput, {recursive:true});
   await compile('publish', 'EventTrail.Collector.csproj', collectorOutput, ['--runtime', 'win-x64', '--self-contained', 'true']);
   await buildPerformance();
-  await copyFile(path.join(root, 'scripts', 'collectors', HEALTH_FILENAME), paths.health);
   for (const file of COLLECTOR_FILES) await access(path.join(collectorOutput, file));
   return collectorOutput;
 }

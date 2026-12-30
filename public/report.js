@@ -1,18 +1,67 @@
-const fence=value=>{const text=String(value??'');const runs=text.match(/`+/g)||[];const delimiter='`'.repeat(Math.max(3,...runs.map(r=>r.length+1)));return `${delimiter}\n${text}\n${delimiter}`;};
+import { caseStatusName, profileById } from '../lib/profiles.mjs';
+
+const fence=value=>{
+  const text=String(value??'');
+  let size=3;
+  for (const run of text.matchAll(/`+/g)) size=Math.max(size,run[0].length+1);
+  const delimiter='`'.repeat(size);
+  return `${delimiter}\n${text}\n${delimiter}`;
+};
+// Event text and technician input are untrusted Markdown. Keep original values
+// in fenced evidence and avoid embedding links, images or HTML in prose.
+const plain=value=>String(value??'').replace(/[\r\n]+/g,' ').replace(/</g,'&lt;').replace(/\[/g,'&#91;');
+const profileName=session=>profileById(session.profileId)?.name;
+const symptom=session=>session.problemDescription || profileName(session) || 'General device health scan';
+const entryLabel=entry=>entry.type==='case-status' ? caseStatusName(entry.status) : ({verification:'Verification',note:'Note',action:'Action',outcome:'Outcome'})[entry.type];
+function caseDetails(session,concise=false) {
+  const lines=['## Technician notes, actions and verification',caseStatusName(session.caseStatus) || 'Case status not recorded.'];
+  const notes=session.caseNotes || [];
+  if (!notes.length) lines.push('No case entries recorded.');
+  const selected=concise ? notes.slice(-5) : notes;
+  if (selected.length<notes.length) lines.push('Latest five entries shown. Earlier entries remain in the full report.');
+  for (const entry of selected) {
+    lines.push((concise?localTime(entry.at):entry.at)+' · '+entryLabel(entry));
+    if (entry.text) lines.push(fence(entry.text));
+  }
+  return lines;
+}
+
 export function buildReport(s) {
   const collection=collectionResult(s);
-  const lines=[`# EventTrail investigation`,`${s.mode==='demo'?'SAMPLE DATA — illustrative, not collected from this device.':'Local read-only collection.'}`,`Problem: ${s.problemDescription || 'General device health scan'}`,`Session: ${s.id}`,`Status: ${s.status}`,`Device: ${s.device.name} — ${s.device.os}`,`Window: ${s.timeWindow.start} to ${s.timeWindow.end} (${windowDetails(s)})`,`Collected: ${s.collectedAt}`,`Categories: ${s.diagnosticCategories.join(', ')}`,`Selection: ${s.selection.method}`,fence(JSON.stringify(s.selection.reasons,null,2))];
+  const lines=['# EventTrail investigation',s.mode==='demo'?'SAMPLE DATA — illustrative, not collected from this device.':'Local read-only collection.',
+    'Full evidence contains unredacted device data and technician entries. Review before sharing.',
+    'Problem',fence(symptom(s)),`Session: ${s.id}`,`Status: ${s.status}`,`Device: ${plain(s.device.name)} — ${plain(s.device.os)}`,
+    `Window: ${s.timeWindow.start} to ${s.timeWindow.end} (${windowDetails(s)})`,`Collected: ${s.collectedAt}`,
+    `Categories: ${s.diagnosticCategories.join(', ')}`,`Selection: ${profileName(s) || s.selection.method}`,fence(JSON.stringify(s.selection.reasons,null,2))];
   if (collection.label) lines.push(`## Collection result`,collection.label);
   for(const [key,title] of [['evidence','Relevant evidence'],['explanations','Plausible explanations'],['unknowns','Unknowns and limitations'],['nextSteps','Targeted manual next steps']]) {
     const entries=key==='nextSteps' && collection.needsCollectionFirst ? [collectionNextCheck] : s.summary[key];
-    lines.push(`## ${title}`,...entries.map(item=>`- ${typeof item==='string'?item:item.text}`));
+    lines.push(`## ${title}`,...entries.map(item=>`- ${plain(textOf(item))}`));
   }
   lines.push('## Collection coverage',fence(JSON.stringify(s.collectionCoverage,null,2)),'## Module progress',fence(JSON.stringify(s.moduleProgress,null,2)),'## Current configuration snapshots (not historical)',fence(JSON.stringify(s.snapshots,null,2)));
   lines.push('## Hardware and configuration changes',fence(JSON.stringify(s.comparison?.deviceChanges || {available:false},null,2)));
+  lines.push(...caseDetails(s),'## Comparison with the previous collection');
+  if (s.comparison?.available) {
+    const {deviceChanges,...comparison}=s.comparison;
+    lines.push(fence(JSON.stringify(comparison,null,2)));
+  } else lines.push(...(s.comparison?.limitations || ['No prior comparison available.']));
+  if (s.performance) lines.push('## Current performance observations','These readings describe collection time only.',fence(JSON.stringify(s.performance,null,2)));
   lines.push('## Findings');
-  for(const f of s.findings) lines.push(`### ${f.title}`,`${f.certainty}; ${f.status}; ${f.count} recorded group event(s).`,f.summary,f.meaning,`Relevance: ${f.relevance.label}. ${f.relevance.reason}`,`First: ${f.firstSeen}; latest: ${f.lastSeen}`,`Structured fields:`,fence(JSON.stringify(f.structured,null,2)),`Evidence keys: ${f.evidence.map(e=>e.eventKey).join(', ')}`,`Success evidence keys: ${f.successEventKeys.join(', ')}`,`Manual steps:`,...f.steps.map((step,i)=>`- [${s.notes.tried[f.id]?.includes(i)?'x':' '}] ${step}`),`Reviewed: ${s.notes.reviewed.includes(f.id)?'yes':'no'}`,f.link?`Reference: ${f.link}`:'');
+  for (const f of s.findings) {
+    lines.push(`### ${plain(f.title)}`,`${f.category} · ${f.priority || f.severity} · ${f.certainty} · ${f.status} · ${f.count} record(s)`,
+      plain(f.summary),plain(f.meaning),`Relevance: ${f.relevance.label}. ${f.relevance.reason}`,`First: ${f.firstSeen}; latest: ${f.lastSeen}`,
+      'Structured fields',fence(JSON.stringify(f.structured,null,2)),`Evidence keys: ${f.evidence.map(e=>e.eventKey).join(', ')}`,
+      `Success evidence keys: ${f.successEventKeys.join(', ')}`);
+    if (f.relatedEventKeys?.length) lines.push('Related event keys · '+f.relatedEventKeys.join(', '));
+    for (const [label,items] of [['Possible explanations',f.possibleCauses],['Current context',f.context],['Limitations',f.limitations]]) {
+      if (items?.length) lines.push(label,...items.map(item=>'- '+plain(item)));
+    }
+    lines.push('Manual steps',...f.steps.map((step,i)=>`- [${s.notes.tried[f.id]?.includes(i)?'x':' '}] ${plain(step)}`),`Reviewed: ${s.notes.reviewed.includes(f.id)?'yes':'no'}`);
+    if (f.verification) lines.push('Suggested verification · '+plain(f.verification));
+    if (f.link) lines.push('Reference · '+plain(f.link));
+  }
   lines.push('## Correlations (causation is not established)',fence(JSON.stringify(s.correlations,null,2)),'## Investigation activity',fence(JSON.stringify(s.history,null,2)),'## Prior runs (retained detailed evidence when available)','Older saved investigations may contain counts only. Retained run snapshots include their original events, findings, coverage, configuration snapshots, and notes.',fence(JSON.stringify(s.runs,null,2)),'## All original events and normalized fields',`Unique events: ${s.events.length}. Duplicate query results removed: ${s.duplicateEventCount || 0}. Invalid events excluded: ${s.invalidEventCount || 0}.`);
-  for(const e of s.events) lines.push(`### ${e.provider} / ${e.id} / ${e.time}`,fence(JSON.stringify(e,null,2)));
+  for(const e of s.events) lines.push(`### ${plain(e.provider)} / ${e.id} / ${e.time}`,fence(JSON.stringify(e,null,2)));
   return lines.join('\n\n');
 }
 
@@ -29,6 +78,8 @@ const collectionErrorDescriptions={
   'module-timeout':'The collector exceeded its collection time limit.',
   'output-limit':'Collector output exceeded its size limit.',
   'invalid-output':'The collector did not return valid diagnostic data.',
+  'protocol-mismatch':'The collector and application protocol versions differ.',
+  'runtime-unavailable':'The required runtime did not start.',
   'collector-failed':'The collector could not complete; its cause was not established.',
   'permission-denied':'Permission denied while reading this source.',
   'source-unavailable':'The diagnostic source was unavailable or could not be read.',
@@ -45,7 +96,7 @@ const collectionErrorDescriptions={
 function collectionResult(session) {
   const sources=session.collectionCoverage || session.sources || session.collectionState?.failedSources || [];
   const failedSources=sources.filter(source=>source.status && source.status!=='read');
-  const hasEvidence=Boolean(session.events?.length || session.snapshots?.some(snapshot=>usableSnapshot(snapshot,sources)) || session.findings?.some(finding=>finding.evidence?.length || finding.count>0));
+  const hasEvidence=Boolean(session.events?.length || session.snapshots?.some(snapshot=>usableSnapshot(snapshot,sources)) || session.findings?.some(finding=>finding.evidence?.length || finding.count>0) || session.performance?.diagnostics?.some(item=>item.status!=='unavailable'));
   const noDiagnosticEvidence=!hasEvidence;
   const incomplete=session.status==='partial' || failedSources.length>0;
   const needsCollectionFirst=noDiagnosticEvidence && session.status!=='cancelled' && (session.status==='failed' || incomplete);
@@ -162,6 +213,10 @@ export function redactShareText(text,options={}) {
     result=result.replace(/\b[A-Z\d.!#$%&'*+/=?^_`{|}~-]+@[A-Z\d](?:[A-Z\d.-]*[A-Z\d])?\.[A-Z]{2,}\b/gi,'[user/device]');
     result=result.replace(/\b(username|user name|user|account name|computer name|computer|hostname|host|device name)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;()[\]<>]+)/gi,'$1: [user/device]');
   }
+  // A technician may have pasted a command or diagnostic text into the case.
+  // Strip common secret assignments even if identity and path filters are off.
+  result=result.replace(/\b(password|passwd|api[ _-]?key|access[ _-]?token|refresh[ _-]?token|client[ _-]?secret|authorization)\s*["']?\s*[:=]\s*[^\r\n]*/gi,'$1 [redacted]');
+  result=result.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi,'Bearer [redacted]');
   return result;
 }
 
@@ -197,24 +252,47 @@ export function buildShareReport(session,options={}) {
   const lines=[
     '# EventTrail — Sharing summary',
     session.mode==='demo' ? 'SAMPLE DATA — illustrative, not collected from this device.' : 'Local read-only investigation.',
-    `Problem: ${session.problemDescription || 'General device health scan'}`,
+    'Problem',fence(symptom(session)),
+    `Device: ${session.device?.name || 'Not recorded'} · ${session.device?.os || 'Windows'}`,
     `Window (local): ${localTime(session.timeWindow?.start)} to ${localTime(session.timeWindow?.end)} (${windowDetails(session,true)})`,
     `Collected (local): ${localTime(session.collectedAt)}. Status: ${session.status || 'Not recorded'}.`
   ];
+  const coverage=session.collectionCoverage || session.sources || [];
+  if (profileName(session)) lines.push('Diagnostic profile · '+profileName(session));
+  if (coverage.length) lines.push(`Coverage · ${coverage.filter(source=>source.status==='read' && !source.capped).length} of ${coverage.length} sources read without recorded limits. Categories · ${(session.diagnosticCategories || []).join(', ')}.`);
+  if (session.comparison?.available) {
+    const prior=session.comparison;
+    lines.push(`Compared with ${localTime(prior.baselineCollectedAt)} · ${prior.new.length} new, ${prior.recurring.length} recurring and ${prior.notObserved.length} previously recorded findings absent. Absence does not establish resolution.`);
+    if (!prior.comparability?.coverage || !prior.comparability?.window) lines.push('Coverage or collection windows differ. Counts may not be comparable.');
+    if (prior.performance?.available) {
+      const pairs=prior.performance.readings.filter(row=>Number.isFinite(row.before) && Number.isFinite(row.after));
+      if (pairs.length) lines.push('## Earlier and current measurements',...pairs.map(row=>`- ${row.id} · ${row.before.toFixed(1)} to ${row.after.toFixed(1)} ${row.unit}`),prior.performance.reason);
+    }
+  }
   if (collection.label) lines.push(`Collection result: ${collection.label}`);
   if (collection.errors.length) {
     lines.push('## Collection errors',...collection.errors.slice(0,12).map(error=>`- ${error}`));
     if (collection.errors.length>12) lines.push(`- ${collection.errors.length-12} additional source error(s) are available in the full evidence report.`);
   }
   lines.push('## Top findings');
-  const statuses={'recovery-observed':'A matching later success was collected.','failure-after-success':'A failure followed a matching success.','no-recovery-observed':'No matching later success was collected.',context:'Context only.',unknown:'Outcome unknown.'};
+  const statuses={'recovery-observed':'A matching later success was collected.','failure-after-success':'A failure followed a matching success.','no-recovery-observed':'No matching later success was collected.',observation:'Check the device identity and impact.',context:'Context only.',unknown:'Outcome unknown.'};
   if (!findings.length) lines.push(collection.needsCollectionFirst ? 'The collection returned no diagnostic evidence, so it could not assess this device or identify the cause of the reported symptom.' : 'No matching relevant failures were identified. Other evidence may remain available in the full report; this does not establish that the device is healthy.');
   for (const finding of findings) {
     lines.push(`- ${finding.title || 'Recorded finding'} — ${finding.count ?? 0} event(s); latest ${localTime(finding.lastSeen)}. ${statuses[finding.status] || 'Compare this record with the reported problem.'} ${finding.summary || ''}`);
+    const event=finding.evidence?.[0];
+    if (event) lines.push(`  Evidence · ${event.provider} / ${event.id} · first ${localTime(finding.firstSeen)}`);
   }
-  lines.push('## Recommended next check',nextCheck,'## Manual checklist status',`${steps.filter(step=>step.tried).length} of ${steps.length} manual steps marked tried; ${session.notes?.reviewed?.length || 0} finding(s) marked reviewed.`,'## Unknowns and limitations');
+  const readings=(session.performance?.diagnostics || []).filter(item=>['investigate','attention'].includes(item.status));
+  if (readings.length) lines.push('## Current observations',...readings.slice(0,3).map(item=>'- '+item.name+' · '+item.reading),'Short samples cannot establish persistent load or past conditions.');
+  lines.push('## Recommended next check',nextCheck);
+  if (active?.verification) lines.push('Suggested verification · '+active.verification);
+  lines.push('## Manual checklist status',`${steps.filter(step=>step.tried).length} of ${steps.length} manual steps marked tried; ${session.notes?.reviewed?.length || 0} finding(s) marked reviewed.`);
+  if (options.includeCaseNotes!==false) lines.push(...caseDetails(session,true));
+  else lines.push('Case entries omitted by request.');
+  lines.push('## Unknowns and limitations');
   lines.push(...(unknowns.length ? unknowns.slice(0,5).map(item=>`- ${item}`) : ['No additional limitations were recorded. Logs describe past activity and do not establish the cause or current device health.']));
   if (unknowns.length>5) lines.push(`- ${unknowns.length-5} additional limitation(s) are available in the full evidence report.`);
   lines.push('## About this summary','Raw event messages/XML, configuration snapshots, activity history, prior-run evidence, session IDs, and unique event keys are omitted. Redaction is best effort; review this preview before sharing.');
-  return redactShareText(lines.join('\n\n'),{...options,session});
+  return redactShareText(lines.join('\n\n'),{...options,session})
+    .replace(/</g,'&lt;').replace(/!\[/g,'!&#91;');
 }

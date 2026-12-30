@@ -58,7 +58,6 @@ for (const file of COLLECTOR_FILES) {
   assert.equal(hash, await digest(path.join(built.directory, file)), 'Stale collector file ' + file);
   console.log(file, hash);
 }
-assert.equal(await digest(paths.health), await digest(path.join(root, 'scripts', 'collectors', 'health.ps1')));
 assert.match(await readFile(paths.performance + '.config', 'utf8'), /\.NETFramework,Version=v4\.8/);
 
 const temporary = await mkdtemp(path.join(tmpdir(), 'eventtrail-bundle-'));
@@ -93,10 +92,12 @@ try {
   assert.ok(check.success && check.tests >= 12 && check.checks.length === check.tests);
   const performance = await runNative(paths.performance, {operation:'self-test'});
   assert.deepEqual(performance, {success:true, version:pkg.version});
-  const host = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const fixture = path.join(root, 'test', 'health-collector-fixture.ps1');
-  const health = await run(host, ['-NoProfile','-NonInteractive','-File',fixture,'-Bundled','-DenyBattery'], options);
-  const {coverage} = parseHealthResult(health.stdout);
+  const status = JSON.parse(await cli('--status'));
+  assert.equal(status.version, pkg.version);
+  assert.equal(status.protocolVersion, PROTOCOL_VERSION);
+  assert.equal(typeof status.elevated,'boolean');
+  const {coverage} = parseHealthResult(JSON.stringify(check.healthFixtures.denied));
+  assert.equal(parseHealthResult(JSON.stringify(check.healthFixtures.normal)).coverage.length, coverage.length);
   assert.equal(coverage.find(source => source.name === 'Battery health').error.code, 'permission-denied');
 
   const environment = {...process.env};

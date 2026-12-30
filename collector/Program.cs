@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -28,7 +29,9 @@ internal static class Program
             if (args.Length == 1 && args[0] == "--self-test")
             {
                 var checks = SelfTest();
-                Console.WriteLine(JsonSerializer.Serialize(new { protocolVersion = CollectorResult.Version, success = true, tests = checks.Count, checks }, JsonOptions));
+                var healthFixtures = HealthFixtures.RunSelfTests();
+                checks.Add("health contract, typed failures, battery fallback, storage and service identity");
+                Console.WriteLine(JsonSerializer.Serialize(new { protocolVersion = CollectorResult.Version, success = true, tests = checks.Count, checks, healthFixtures }, JsonOptions));
                 return 0;
             }
             if (args.Length == 1 && args[0] == "--version")
@@ -36,15 +39,36 @@ internal static class Program
                 Console.WriteLine(Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "unknown");
                 return 0;
             }
-            var input = ParseArguments(args, DateTimeOffset.UtcNow);
+            if (args is ["--status"])
+            {
+                if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Live collection requires Windows.");
+                using var identity = WindowsIdentity.GetCurrent();
+                var info = HealthCollector.WindowsVersion();
+                var status = new
+                {
+                    protocolVersion = CollectorResult.Version,
+                    version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "unknown",
+                    elevated = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator),
+                    edition = info.Edition ?? "Unknown",
+                    build = Environment.OSVersion.Version.Build.ToString(CultureInfo.InvariantCulture) + info.Revision,
+                    deviceName = Environment.MachineName
+                };
+                Console.WriteLine(JsonSerializer.Serialize(status, JsonOptions));
+                return 0;
+            }
+            var input = args is ["--health"] ? null : ParseArguments(args, DateTimeOffset.UtcNow);
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Live collection requires Windows.");
             var result = new CollectorResult
             {
-                ModuleId = input.ModuleId,
+                ModuleId = input?.ModuleId ?? "system",
                 Device = new() { Name = Environment.MachineName, Os = RuntimeInformation.OSDescription }
             };
-            EventCollector.Collect(input.ModuleId, input.StartUtc, input.EndUtc, result);
-            if (input.ModuleId == "networking") NetworkCollector.Collect(input.ModuleId, result);
+            if (input is null) new HealthCollector().Collect(result);
+            else
+            {
+                EventCollector.Collect(input.ModuleId, input.StartUtc, input.EndUtc, result);
+                if (input.ModuleId == "networking") NetworkCollector.Collect(input.ModuleId, result);
+            }
             Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
             return 0;
         }
@@ -123,6 +147,8 @@ internal static class Program
             Reject(() => ParseArguments(["--module", "system", "--module", "networking", "--end-utc", "2026-10-25T12:00:00Z"], now));
             Reject(() => ParseArguments(["--module", "system", "--script", "anything.ps1", "--end-utc", "2026-10-25T12:00:00Z"], now));
             Reject(() => ParseArguments(["--self-test", "--module", "applications"], now));
+            Reject(() => ParseArguments(["--health", "unexpected"], now));
+            Reject(() => ParseArguments(["--status", "unexpected"], now));
             Reject(() => ParseArguments([], now));
         });
         Check("invalid timestamps and future windows rejected", () =>
@@ -141,6 +167,9 @@ internal static class Program
             Require(update.Contains("Microsoft-Windows-WindowsUpdateClient") && update.Contains("EventID=19") && update.Contains("EventID=20"), "Update outcomes must include successes and failures.");
             Require(EventCollector.SourcesFor("applications")[2].Ids.SequenceEqual(new[] { 1033, 11707, 11708 }), "Installer outcome coverage changed.");
             Require(EventCollector.SourcesFor("networking")[0].Ids.SequenceEqual(new[] { 8001, 8002, 8003, 11001, 11002 }), "Wireless outcomes changed.");
+            var system = EventCollector.SourcesFor("system");
+            Require(system[2].Ids.Contains(7031) && system[2].Ids.Contains(7036) && system[3].Ids.Contains(1074) && system[4].Log == "Setup", "Service, restart or servicing evidence was lost.");
+            Require(system[5].Log == "Microsoft-Windows-Kernel-PnP/Configuration" && system[5].Ids.Contains(411) && system[5].Ids.Contains(410), "Device installation outcomes were lost.");
         });
         Check("provider wildcards filter matching events without a broad-query cap", () =>
         {

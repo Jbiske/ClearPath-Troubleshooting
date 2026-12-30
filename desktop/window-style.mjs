@@ -1,6 +1,6 @@
 // Keep native caption controls and the renderer on the same surface in every theme.
 export function windowColors(dark) {
-  return dark ? {background:'#11161c',foreground:'#edf3f7'} : {background:'#f3f6f8',foreground:'#1b2b36'};
+  return dark ? {background:'#0b131d',foreground:'#edf3f7'} : {background:'#f3f6f8',foreground:'#1b2b36'};
 }
 export function windowFrame(dark,platform=process.platform) {
   const {background,foreground}=windowColors(dark);

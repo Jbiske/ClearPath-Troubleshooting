@@ -85,6 +85,7 @@ public sealed class ConfigurationSnapshot
 {
     public string ModuleId { get; set; } = "";
     public string Name { get; set; } = "";
+    public string? State { get; set; }
     public string CollectedAt { get; set; } = "";
     public object? Details { get; set; }
     public bool Historical { get; set; }

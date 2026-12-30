@@ -1,7 +1,20 @@
 const { contextBridge, ipcRenderer } = require('electron');
+const reportRendererError = kind => ipcRenderer.invoke('clearpath:renderer-error',kind);
+for (const kind of ['error','unhandledrejection']) {
+  window.addEventListener(kind,()=>{ reportRendererError(kind).catch(()=>{}); });
+}
 // Only specific operations are exposed; the UI has no raw IPC, filesystem, or shell access.
 contextBridge.exposeInMainWorld('clearpath', Object.freeze({
   getSession: () => ipcRenderer.invoke('clearpath:session'),
+  getDiagnostics: () => ipcRenderer.invoke('clearpath:diagnostics'),
+  runPreflight: () => ipcRenderer.invoke('clearpath:preflight'),
+  cancelPreflight: () => ipcRenderer.invoke('clearpath:cancel-preflight'),
+  getLogs: (filters = {}) => ipcRenderer.invoke('clearpath:logs',filters),
+  openLogDirectory: () => ipcRenderer.invoke('clearpath:log-directory'),
+  previewSupport: () => ipcRenderer.invoke('clearpath:support-preview'),
+  exportSupport: id => ipcRenderer.invoke('clearpath:support-export',id),
+  copyText: text => ipcRenderer.invoke('clearpath:copy-text',text),
+  reportRendererError,
   setTheme: theme => ipcRenderer.invoke('clearpath:theme', theme),
   getPlan: request => ipcRenderer.invoke('clearpath:plan', request),
   getDemo: request => ipcRenderer.invoke('clearpath:demo', request),

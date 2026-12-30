@@ -1,3 +1,7 @@
+import {initDiagnostics} from './diagnostics.js';
+import {PROFILES,CASE_STATUSES,caseStatusName,profileById} from '../lib/profiles.mjs';
+import {overview, coverage, duration, resources, priority, signal, esc, date, names} from './workbench.js';
+import {initEventLog,level} from './event-log.js';
 import { icon } from './icons.js';
 import { buildReport, buildShareReport } from './report.js';
 import { healthMarkup, deviceChangesMarkup } from './health.js';
@@ -7,19 +11,45 @@ import { initPerformance } from './performance.js';
 import { buildPerformanceReport } from './performance-report.js';
 
 const $ = id => document.getElementById(id);
-const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const date = value => value ? new Date(value).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'}) : 'Not available';
 const clock = value => new Date(value).toLocaleTimeString(undefined, {hour:'numeric', minute:'2-digit', second:'2-digit'});
 const localInput = value => { const d = new Date(value); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0,16); };
 const api = window.clearpath;
-const names = {applications:'Applications', 'windows-update':'Windows Update', networking:'Networking', system:'System'};
-const states = {'recovery-observed':'Later success recorded', 'failure-after-success':'Failed again after a success', 'no-recovery-observed':'No later success collected', context:'Background event', unknown:'Needs interpretation'};
-const fields = {appName:'Application', faultingModule:'Faulting module', exceptionCode:'Exception code', updateTitle:'Update', updateRevision:'Update revision', productName:'Product', errorCode:'Error code', network:'Network', queryName:'DNS query', serviceName:'Service', reasonCode:'Reason code', rebootState:'Restart status'};
+const states = {observation:'Observation','recovery-observed':'Later success recorded', 'failure-after-success':'Failed again after a success', 'no-recovery-observed':'No later success collected', context:'Background event', unknown:'Needs interpretation'};
+const fields = {bugCheckCode:'Bug check code',deviceName:'Device',packageName:'Package',dependency:'Dependency',serviceState:'Service state',appName:'Application', faultingModule:'Faulting module', exceptionCode:'Exception code', updateTitle:'Update', updateRevision:'Update revision', productName:'Product', errorCode:'Error code', network:'Network', queryName:'DNS query', serviceName:'Service', reasonCode:'Reason code', rebootState:'Restart status'};
 let report, saved = [], mode = 'general', manual = false, busy = false, saving = false, switching = false, liveAvailable = true;
-let view = 'investigation', resultTab = 'overview', planVersion = 0, evidenceLimit = 60, timelineLimit = 60, detailId, detailRun;
+let view = 'overview', resultTab = 'overview', planVersion = 0, timelineLimit = 60, detailId, detailRun;
 let revision = 0, savedRevision = -1, savedAt, pendingNotes = 0, noteQueue = Promise.resolve(), confirmationResolve;
 let performanceUI,performanceBusy=false,shareContext='investigation';
-let noticeView='investigation';
+let noticeView='overview', selected, status;
+const eventLog=initEventLog(()=>report);
+const diagnostics=initDiagnostics({api,toast,onStatus:setStatus});
+const defaultHours=$('default-hours');
+defaultHours.innerHTML=$('hours').innerHTML;
+try {
+  const hours=localStorage.getItem('eventtrail-hours');
+  if(['1','24','72','168'].includes(hours)) defaultHours.value=hours;
+} catch {}
+$('hours').value=defaultHours.value;
+defaultHours.onchange=()=>{ try { localStorage.setItem('eventtrail-hours', defaultHours.value); } catch { toast('Could not persist this preference.'); } };
+for(const item of PROFILES.slice(1)) $('profile-select').add(new Option(item.name,item.id));
+$('case-filter').add(new Option('All case statuses',''));
+for(const item of CASE_STATUSES) for(const id of ['case-filter','case-status']) $(id).add(new Option(item.name,item.id));
+const currentProfile=()=>mode==='general'?'general':$('profile-select').value;
+$('profile-select').onchange=()=>{
+  manual=false;
+  $('problem').required=!currentProfile();
+  $('profile-help').textContent=profileById(currentProfile())?.description || '';
+  updatePlan();
+};
+$('case-search').oninput=$('case-filter').onchange=renderHistory;
+$('note-kind').onchange=()=>{ $('status-control').hidden=$('note-kind').value!=='case-status'; };
+$('case-form').onsubmit=event=>{
+  event.preventDefault();
+  const type=$('note-kind').value;
+  const text=$('case-entry').value.trim();
+  if(!text) return toast('Enter a note or verification result first.');
+  note({type,text,...(type==='case-status'?{status:$('case-status').value}:{})});
+};
 const checkboxes = [...document.querySelectorAll('.module-options input')];
 document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon));
 const dirty = () => Boolean(report && revision !== savedRevision);
@@ -27,6 +57,11 @@ const locked = () => busy || saving || switching || performanceBusy;
 function notify(message, error = false) { noticeView=view; $('notice').textContent = message; $('notice').hidden = !message; $('notice').classList.toggle('coverage-error', error); }
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => $('toast').hidden = true, 4500); }
 function updateControls() {
+  updateBar();
+  for(const id of ['overview-new','overview-quick','overview-export','note-add']) $(id).disabled=locked() || pendingNotes>0;
+  if(!report) $('overview-export').disabled=true;
+  document.querySelectorAll('[data-sample]').forEach(button=>button.disabled=locked() || !api);
+  if(!liveAvailable || !api) $('overview-quick').disabled=true;
   performanceUI?.setExternalBusy(busy || saving || switching);
   document.querySelectorAll('#investigation-form button,#investigation-form input,#investigation-form textarea,#investigation-form select').forEach(el => el.disabled = locked());
   $('problem').disabled = locked() || mode !== 'targeted';
@@ -45,7 +80,7 @@ function updateControls() {
   document.querySelectorAll('#detail-content input,#review-finding').forEach(el => el.disabled = locked() || pendingNotes > 0 || Boolean(detailRun) || (el.id === 'review-finding' && report?.notes.reviewed.includes(detailId)));
 }
 function request() {
-  const input = {mode, problemDescription:mode === 'targeted' ? $('problem').value.trim() : '', hours:Number($('hours').value)};
+  const input = {mode,...(currentProfile()?{profileId:currentProfile()}:{}), problemDescription:mode === 'targeted' ? $('problem').value.trim() : '', hours:Number($('hours').value)};
   if (manual) input.categories = checkboxes.filter(c => c.checked).map(c => c.value);
   if (mode === 'targeted' && $('time-mode').value === 'incident') {
     const time = new Date($('incident-time').value);
@@ -57,9 +92,9 @@ function request() {
 }
 async function updatePlan() {
   const version = ++planVersion;
-  const input = {mode, problemDescription:mode === 'targeted' ? $('problem').value.trim() : '', hours:Number($('hours').value)};
+  const input = {mode,...(currentProfile()?{profileId:currentProfile()}:{}), problemDescription:mode === 'targeted' ? $('problem').value.trim() : '', hours:Number($('hours').value)};
   if (manual) input.categories = checkboxes.filter(c => c.checked).map(c => c.value);
-  if (!input.problemDescription && mode === 'targeted') {
+  if (!input.problemDescription && !input.profileId && mode === 'targeted') {
     $('selection-reason').textContent = 'Describe the problem to suggest sources, or select them here.';
     $('plan-label').textContent = manual ? 'Custom sources' : 'Automatic selection';
     if (!manual) checkboxes.forEach(c => c.checked = false);
@@ -75,7 +110,7 @@ async function updatePlan() {
   } catch (error) { if (version === planVersion) $('selection-reason').textContent = error.message; }
 }
 function setMode(value) {
-  mode = value; manual = false; $('problem').required = mode === 'targeted';
+  mode = value; manual = false; $('problem').required = mode === 'targeted' && !currentProfile();
   $('problem-fields').hidden = mode !== 'targeted'; $('general-intro').hidden = mode !== 'general';
   $('time-mode-control').hidden = mode !== 'targeted';
   $('investigate-label').textContent = mode === 'general' ? 'Scan this PC' : 'Investigate problem';
@@ -93,6 +128,11 @@ function changeTiming() {
   if (incident && !$('incident-time').value) $('incident-time').value = localInput(Date.now() - 15 * 60000);
 }
 function setBusy(value, example = false) {
+  clearInterval(setBusy.timer);
+  if(value) {
+    setBusy.started=performance.now();
+    setBusy.timer=setInterval(()=>{ $('elapsed').textContent=((performance.now()-setBusy.started)/1000).toFixed(1)+' s'; },500);
+  }
   busy = value; $('scan-progress').hidden = !value;
   $('cancel-button').hidden = example; $('cancel-button').disabled = false; $('cancel-button').textContent = 'Cancel';
   updateControls();
@@ -133,7 +173,7 @@ async function replaceCurrent(work) {
 }
 async function collect(input, example = false) {
   if (busy) return;
-  if (input.mode === 'targeted' && !input.problemDescription) return notify('Describe the problem before investigating.', true);
+  if (input.mode === 'targeted' && !input.problemDescription && !input.profileId) return notify('Describe the problem before investigating.', true);
   if (input.categories && !input.categories.length) return notify('Choose at least one source.', true);
   $('notice').hidden = true; setBusy(true, example); $('module-progress').textContent = example ? 'Loading illustrative evidence…' : 'Preparing sources…';
   try {
@@ -141,14 +181,14 @@ async function collect(input, example = false) {
     if (data.status === 'cancelled') notify('Cancelled. Evidence from completed sources is available.');
     else if (data.status === 'failed') notify('Collection failed. Open Collection details for the reported errors, then try again.', true);
     else if (data.status === 'partial') notify('Some evidence is missing. Check collection details before ruling out a cause.', true);
-    else if (example) notify('Sample investigation. These events are illustrative; no device logs were read.');
+    else if (example) toast('Sample investigation. No device logs were read.');
   } catch (error) { notify(error.message, true); }
   finally { setBusy(false, example); }
 }
 function setReport(data, fromSaved = false) {
   data = {...data, comparison:compareInvestigation(data)};
   report = data; revision++; savedRevision = fromSaved ? revision : -1; savedAt = fromSaved ? data.updatedAt : undefined;
-  evidenceLimit = timelineLimit = 60; detailId = detailRun = undefined;
+  selected=undefined; eventLog.reset(); $('case-entry').value=''; $('case-status').value=data.caseStatus || 'new'; timelineLimit = 60; detailId = detailRun = undefined;
   $('detail-dialog').close(); $('investigation-result').hidden = false; $('investigation-form').hidden = $('setup-heading').hidden = true;
   $('category').value = 'all'; $('finding-search').value = ''; $('evidence-search').value = '';
   $('show-context').checked = $('timeline-context').checked = false;
@@ -170,8 +210,10 @@ function render() {
   if (!report) return;
   $('nav-count').textContent = report.events.length; $('nav-count').hidden = false;
   $('mode-tag').textContent = report.mode === 'demo' ? 'SAMPLE INVESTIGATION' : 'THIS PC';
-  $('result-problem').textContent = report.problemDescription || 'General device check';
+  $('result-problem').textContent = report.problemDescription || profileById(report.profileId)?.name || 'General device check';
+  $('mode-tag').textContent += '  ·  '+ (report.device?.name || 'Device unknown')+'  ·  '+ (profileById(report.profileId)?.name || 'Custom sources')+'  ·  '+ caseStatusName(report.caseStatus || 'new');
   $('result-window').textContent = `${date(report.timeWindow.start)} – ${date(report.timeWindow.end)} · ${report.events.length} events${report.incidentTime ? ` · Problem at ${date(report.incidentTime)}` : ''}`;
+  $('result-window').textContent += ' · Collected '+date(report.collectedAt)+' · Case '+report.id;
   const limited = report.collectionCoverage.filter(c => c.status !== 'read' || c.capped);
   const complete = report.status === 'completed';
   $('result-status').textContent = complete ? 'Collection complete' : report.status === 'cancelled' ? 'Collection cancelled' : report.status === 'failed' ? 'Collection failed' : 'Collection incomplete';
@@ -179,12 +221,25 @@ function render() {
   $('coverage-summary').textContent = limited.length ? `${limited.length} limited or unavailable` : `${report.collectionCoverage.length} sources read`;
   const {active, focus, step} = summaryStep();
   const collectionFirst = needsCollectionFirst();
-  const facts = focus.slice(0,3).map(f => `<button class="fact" data-finding="${esc(f.id)}"><strong>${esc(f.title)}</strong><span>${f.count} recorded ${f.count === 1 ? 'failure' : 'failures'} · latest ${esc(date(f.lastSeen))}</span><span>${esc(states[f.status])}</span></button>`).join('');
-  $('summary').innerHTML = `<span class="eyebrow">${collectionFirst ? 'Collection needs attention' : active ? 'Start here' : focus.length ? 'Check the current symptom' : 'Next check'}</span><h2>${esc(collectionFirst ? 'Review the collection errors, then try again.' : step)}</h2><p>${esc(collectionFirst ? 'No diagnostic evidence was collected. Device health cannot be assessed from this scan.' : active ? `Suggested because: ${active.title}. ${active.relevance.label}.` : 'Compare the collected evidence with what you experienced.')}</p>${collectionFirst ? `<button class="text-button" data-collection>Open Collection details ${icon('arrow')}</button>` : active ? `<button class="text-button" data-finding="${esc(active.id)}">See evidence & steps ${icon('arrow')}</button>` : ''}${limited.length && !collectionFirst ? '<p class="coverage-error">Some sources are missing or limited. Open Collection details below.</p>' : ''}${facts ? `<div class="supporting-facts">${facts}</div>` : ''}`;
-  $('sources').innerHTML = report.diagnosticCategories.map(id => `<details class="coverage-item"><summary>${esc(names[id])} <span class="muted">${esc(report.moduleProgress.find(m => m.moduleId === id)?.status || 'unknown')}</span></summary>${report.collectionCoverage.filter(c => c.moduleId === id).map(c => `<div class="coverage-item"><strong>${esc(c.name)}</strong><p>${esc(c.status)} · ${c.count || 0} entries${c.capped ? ' · event limit reached' : ''}</p>${c.error ? `<p class="coverage-error">${esc(c.error.message)}</p>` : ''}${c.reason ? `<p>${esc(c.reason)}</p>` : ''}<details><summary>Technical details</summary><pre>${esc(JSON.stringify(c,null,2))}</pre></details></div>`).join('')}</details>`).join('') + `<details><summary>Limits of this investigation</summary><ul>${report.summary.unknowns.map(u => `<li>${esc(u)}</li>`).join('')}</ul></details>`;
+  const facts = focus.slice(0,3).map(f => `<button class="fact" data-finding="${esc(f.id)}"><strong>${esc(f.title)}</strong><span>${f.count} recorded ${f.count === 1 ? 'occurrence' : 'occurrences'} · latest ${esc(date(f.lastSeen))}</span><span>${esc(states[f.status])}</span></button>`).join('');
+  const pressure = report.profileId==='slow' && report.performance?.diagnostics.find(d=>['investigate','attention'].includes(d.status));
+  const context = [...report.summary.evidence,...report.summary.explanations].filter(item=>item.text);
+  const heading = collectionFirst ? 'Collection needs attention' : pressure || active ? 'Start here' : focus.length ? 'Check the current symptom' : 'Next check';
+  const advice = collectionFirst ? 'Review the collection errors, then try again.' : pressure ? pressure.nextCheck : step;
+  const reason = collectionFirst ? 'No diagnostic evidence was collected. Device health cannot be assessed from this scan.' :
+    pressure ? pressure.name+' · '+pressure.reading+' · Current sample only' :
+    active ? active.title+' · '+active.relevance.label : 'Compare the collected evidence with what you experienced.';
+  const action = collectionFirst ? '<button class="text-button" data-collection>Open Collection details</button>' :
+    pressure ? '<button class="text-button" data-readings>Review resource observations</button>' :
+    active ? `<button class="text-button" data-finding="${esc(active.id)}">See evidence &amp; steps ${icon('arrow')}</button>` : '';
+  $('summary').innerHTML=`<span class="eyebrow">${heading}</span><h2>${esc(advice)}</h2><p>${esc(reason)}</p>${action}
+    ${limited.length && !collectionFirst ? '<p class="warning">Some sources are missing or limited. <button class="text-button" data-collection>Check source coverage</button></p>' : ''}
+    ${facts || context.length ? `<details><summary>Supporting evidence and context</summary>
+      <div class="supporting-facts">${facts}</div>${context.map(item=>`<p>${esc(item.text)}</p>`).join('')}</details>` : ''}`;
+  $('sources').innerHTML = [...new Set([...report.diagnosticCategories,...report.collectionCoverage.map(c=>c.moduleId)])].map(id => `<details class="coverage-item"><summary>${esc(names[id] || (id==='performance'?'Current resource readings':id))} <span class="muted">${esc(report.moduleProgress.find(m => m.moduleId === id)?.status || 'unknown')}</span></summary>${report.collectionCoverage.filter(c => c.moduleId === id).map(c => `<div class="coverage-item"><strong>${esc(c.name)}</strong><p>${esc(c.status)} · ${c.count || 0} entries${c.capped ? ' · event limit reached' : ''}</p>${c.error ? `<p class="coverage-error">${esc(c.error.message)}</p>` : ''}${c.reason ? `<p>${esc(c.reason)}</p>` : ''}<details><summary>Technical details</summary><pre>${esc(JSON.stringify(c,null,2))}</pre></details></div>`).join('')}</details>`).join('') + `<details><summary>Limits of this investigation</summary><ul>${report.summary.unknowns.map(u => `<li>${esc(u)}</li>`).join('')}</ul></details>`;
   $('snapshots').innerHTML = report.snapshots.length ? report.snapshots.map(s => `<details class="coverage-item"><summary>${esc(s.name)}</summary><p>Current at ${esc(date(s.collectedAt))}; not a historical record.</p><pre>${esc(JSON.stringify(s.details,null,2))}</pre></details>`).join('') : '<p class="muted">No configuration snapshots collected.</p>';
   $('activity').innerHTML = report.history.slice(-6).reverse().map(h => `<div class="activity-item"><time>${esc(date(h.time))}</time>${esc(h.detail)}</div>`).join('') + `<details><summary>Full activity</summary><pre>${esc(JSON.stringify(report.history,null,2))}</pre></details>`;
-  renderFindings(); renderTimeline(); renderComparison(); renderEvidence(); renderHealth(); updateControls();
+  renderFindings(); renderTimeline(); renderComparison(); eventLog.render(); renderHealth(); renderNotes(); renderOverview(); updateControls();
 }
 function renderHealth() {
   $('health-content').innerHTML = healthMarkup(report);
@@ -193,15 +248,91 @@ function renderHealth() {
   $('health-shortcut').hidden = !report || resultTab !== 'overview';
   $('health-shortcut').innerHTML = report ? `<span>${icon('pulse')}<span>${readable ? 'Device health snapshot available' : 'Hardware readings not collected in this run'}</span></span><button class="text-button" data-view="health">View device health ${icon('arrow')}</button>` : '';
 }
+function explain(f) {
+  const list=(heading,lines)=>lines?.length?`<h3>${heading}</h3><ul>${lines.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>`:'';
+  return `${list('Possible explanations',f.possibleCauses)}${list('Related observations',f.context)}${list('Limitations',f.limitations)}
+    <h3>Verify the outcome</h3><p>${esc(f.verification || 'Repeat the reported action, record what happened, then compare a fresh collection.')}</p>`;
+}
+function renderLinked(f) {
+  selected=f?.id;
+  $('linked-evidence').innerHTML='<h2 class="panel-heading">Event evidence</h2>';
+  $('finding-guide').innerHTML='<h2 class="panel-heading">Next check</h2>';
+  if(!f) {
+    $('linked-evidence').innerHTML+='<p class="empty-state">No finding selected</p>';
+    $('finding-guide').innerHTML+='<p class="empty-state">Review coverage and the original events.</p>';
+    return;
+  }
+  const related=report.events.filter(e=>(f.relatedEventKeys?.includes(e.eventKey) || f.successEventKeys?.includes(e.eventKey)) && !f.evidence.some(item=>item.eventKey===e.eventKey));
+  const rows=events=>events.slice().sort((a,b)=>Date.parse(a.time)-Date.parse(b.time)).slice(-10).map(e=>
+    `<button class="event-link" data-event="${esc(e.eventKey)}"><strong>${esc(eventTitle(e))}</strong><small>${esc(date(e.time))} · ${esc(e.provider)} · ID ${esc(e.id)}</small></button>`).join('');
+  $('linked-evidence').innerHTML+=`<p class="inset">${esc(f.count)} occurrences · ${esc(date(f.firstSeen))} – ${esc(date(f.lastSeen))}</p>${rows(f.evidence)}
+    ${related.length?'<h3 class="inset">Related events</h3>'+rows(related):''}
+    <button class="text-button inset" data-related="${esc(f.id)}">All linked events ${icon('arrow')}</button>`;
+  $('finding-guide').innerHTML+=`<div class="inset"><strong>${esc(f.steps[0] || 'Review the original evidence.')}</strong>
+    <p>${esc(f.meaning)}</p><button class="text-button" data-finding="${esc(f.id)}">Details &amp; checklist ${icon('arrow')}</button>${explain(f)}</div>`;
+}
 function renderFindings() {
   if (!report) return;
-  if (needsCollectionFirst()) { $('findings').innerHTML = '<p class="empty-state">No diagnostic evidence was collected. Review Collection details and run the check again.</p>'; return; }
-  const q = $('finding-search').value.toLowerCase(), category = $('category').value;
-  const findings = report.findings.filter(f => (category === 'all' || f.category === category) && ($('show-context').checked || f.severity !== 'background') && (!q || `${f.title} ${f.component} ${f.evidence.map(e => `${e.provider} ${e.id} ${e.message}`).join(' ')}`.toLowerCase().includes(q)));
-  $('findings').innerHTML = findings.length ? findings.map(f => `<button class="finding-card" data-finding="${esc(f.id)}"><span class="finding-icon ${f.status === 'recovery-observed' ? 'green' : f.severity === 'attention' ? 'amber' : 'blue'}">${icon(f.category === 'applications' ? 'app' : f.category === 'windows-update' ? 'update' : 'info')}</span><div class="finding-main"><h3>${esc(f.title)}</h3><p>${f.count} recorded ${f.status === 'context' ? 'background events' : f.status === 'unknown' ? 'unclassified events' : f.count === 1 ? 'failure' : 'failures'} · latest ${esc(date(f.lastSeen))}</p><span class="finding-status ${esc(f.status)}">${esc(states[f.status])}</span>${report.notes.reviewed.includes(f.id) ? '<span class="reviewed-label">Reviewed</span>' : ''}</div><span>${icon('arrow')}</span></button>`).join('') : '<p class="empty-state">No matching findings. Check the original evidence or include background events. Empty results don’t establish that the PC is healthy.</p>';
+  const q=$('finding-search').value.toLowerCase(), category=$('category').value;
+  const findings=report.findings.filter(f=>(category==='all' || f.category===category) &&
+    ($('show-context').checked || f.severity!=='background') &&
+    (!q || [f.title,f.component,...f.evidence.map(e=>[e.provider,e.id,e.message].join(' '))].join(' ').toLowerCase().includes(q)));
+  renderLinked(findings.find(f=>f.id===selected) || findings[0]);
+  $('findings').innerHTML=findings.map(f=>`<button class="finding-card" data-finding="${esc(f.id)}" aria-pressed="${selected===f.id}">
+    ${signal(priority(f))}<span><strong>${esc(f.title)}</strong><small>${esc(names[f.category])} · ${esc(f.count)} recorded</small>
+    <small>${esc(states[f.status])}${report.notes.reviewed.includes(f.id)?' · Reviewed':''}</small></span>${icon('chevron')}</button>`).join('') ||
+    `<p class="empty-state">${needsCollectionFirst()?'No diagnostic evidence was collected. Review Collection details.':'No matching findings. Check the original evidence or include background events.'}</p>`;
 }
+function renderNotes() {
+  const notes=report.caseNotes || [];
+  $('case-log').innerHTML=`<h2>${esc(caseStatusName(report.caseStatus || 'new'))}</h2>`+
+    (notes.length?notes.slice().reverse().map(entry=>`<article><strong>${esc(entry.status?caseStatusName(entry.status):entry.type)}</strong><small>${esc(date(entry.at))}</small><p>${esc(entry.text)}</p></article>`).join(''):'<p class="muted">No technician entries yet.</p>');
+  const readings=report.performance?.diagnostics || [];
+  const perf=report.performance;
+  const processes=(items,label,format)=>items?.length?`<details class="inset"><summary>${label}</summary><ul>${items.slice(0,10).map(p=>`<li>${esc(p.name)} · PID ${esc(p.pid)} · ${esc(format(p))}</li>`).join('')}</ul></details>`:'';
+  const measured=perf ? processes(perf.cpu?.topProcesses,'Processes by CPU',p=>p.percent+'%')+
+    processes(perf.memory?.topProcesses,'Processes by working set',p=>(p.workingSetBytes/1048576).toFixed(1)+' MiB')+
+    (perf.startup?.entries?.length?`<details class="inset"><summary>Startup entries</summary><ul>${perf.startup.entries.map(item=>`<li>${esc(item.name)} · ${esc(item.state)} · ${esc(item.source)}</li>`).join('')}</ul></details>`:''):'';
+
+  $('profile-readings').innerHTML=readings.length?`<details class="panel"><summary>Resource observations · ${esc(date(report.performance.collectedAt))} (${readings.length})</summary>
+    ${resources(report.performance)}${measured}${readings.map(d=>`<div class="inset"><strong>${esc(d.name)} · ${esc(d.reading)}</strong><p>${esc(d.explanation)} ${esc(d.nextCheck)}</p></div>`).join('')}</details>`:'';
+}
+function renderHistory() {
+  const q=$('case-search').value.toLowerCase(), filter=$('case-filter').value;
+  const matches=saved.filter(s=>(!filter || (s.caseStatus || 'new')===filter) && (!q ||
+    [s.id,s.device?.name,s.problemDescription,...(s.caseNotes || []).map(n=>n.text)].join(' ').toLowerCase().includes(q)));
+  $('history-list').innerHTML=matches.map(s=>`<button class="history-card" data-saved="${esc(s.id)}">
+    <span>${icon('folder')}<strong>${esc(s.problemDescription || profileById(s.profileId)?.name || 'General device check')}</strong></span>
+    <span class="status-chip">${esc(caseStatusName(s.caseStatus || 'new'))}</span>
+    <p>${s.mode==='demo'?'SAMPLE · ':''}${esc(s.device?.name)} · ${esc(date(s.collectedAt || s.updatedAt))} · ${s.findings?.length || 0} findings · ${s.caseNotes?.length || 0} ${s.caseNotes?.length===1?'note':'notes'} · ${s.runs?.length || 0} earlier runs</p>
+    <small>Case ${esc(s.id)}</small></button>`).join('') || `<p class="empty-state">${saved.length?'No cases match your filters.':'No saved investigations yet. Save a result to keep its evidence and notes here.'}</p>`;
+  $('clear-history').hidden=!saved.length;
+}
+function renderOverview() {
+  const device=report?.device;
+  const inventory=report?.snapshots.find(s=>s.name==='Device inventory')?.details?.[0];
+  const build=report ? inventory?.OSBuild : status?.build;
+  $('overview-device').textContent=[device?.name || status?.deviceName || 'Local device',device?.os || status?.edition,build && 'Build '+build,
+    report?'Collected '+date(report.collectedAt):'No collection open'].filter(Boolean).join('  ·  ');
+  $('overview-content').innerHTML=overview(report,status,performanceUI?.getSession());
+}
+function setStatus(snapshot) {
+  status=snapshot;
+  $('local-name').textContent=status.deviceName || 'This PC';
+  $('privilege').textContent=status.privilege==='Standard'?'Standard user':status.privilege==='Elevated'?'Elevated':'Privilege unknown';
+  renderOverview();
+}
+function updateBar() {
+  const {complete,total}=coverage(report);
+  $('operation').textContent=busy?'Collecting evidence…':performanceBusy?'Performance operation…':saving?'Saving case…':'Ready';
+  $('coverage-state').textContent=total?`${complete}/${total} case sources · ${report.mode==='demo'?'Sample':report.status}`:'No investigation open';
+  $('elapsed').textContent=busy ? ((performance.now()-setBusy.started)/1000).toFixed(1)+' s' : duration(report);
+  $('sample-flag').hidden=report?.mode!=='demo' || !['overview','investigation','health','evidence'].includes(view);
+}
+
 function eventTitle(e) {
   const target = e.component || names[e.category] || 'Windows';
+  if (e.outcome==='observation') return (e.component || e.provider)+' · '+e.failureType.replaceAll('-',' ');
   const suffix = e.outcome === 'success' ? 'successful attempt' : e.failureType === 'app-crash' ? 'crashed' : e.failureType === 'app-hang' ? 'stopped responding' : e.failureType === 'dns-timeout' ? 'DNS lookup timed out' : e.failureType === 'unexpected-shutdown' ? 'unexpected restart' : e.failureType === 'network-disconnection' ? 'disconnected' : e.outcome === 'failure' ? 'failed attempt' : 'background event';
   return `${target} · ${suffix}`;
 }
@@ -245,16 +376,20 @@ function showFinding(id, prior = false) {
   const source = prior ? report.runs?.at(-1) : report;
   const f = source?.findings?.find(f => f.id === id); if (!f) return;
   detailId = id; detailRun = prior ? source : undefined;
-  const recovery = f.status === 'recovery-observed' ? 'A matching later success was collected. Confirm whether your symptom is resolved.' : f.status === 'failure-after-success' ? 'A failure followed an earlier successful attempt.' : f.status === 'context' ? 'This event provides background context. It does not establish a fault.' : f.status === 'unknown' ? 'This event’s outcome is unclassified. Review the original evidence before treating it as a failure.' : 'No matching later success was collected. This does not establish a current fault.';
+  const recovery = f.status==='observation' ? 'This observation needs corroborating evidence.' : f.status === 'recovery-observed' ? 'A matching later success was collected. Confirm whether your symptom is resolved.' : f.status === 'failure-after-success' ? 'A failure followed an earlier successful attempt.' : f.status === 'context' ? 'This event provides background context. It does not establish a fault.' : f.status === 'unknown' ? 'This event’s outcome is unclassified. Review the original evidence before treating it as a failure.' : 'No matching later success was collected. This does not establish a current fault.';
   const related = (source.correlations || []).filter(c => c.findingIds.includes(id));
-  $('detail-content').innerHTML = `${prior ? '<span class="mode-tag">PREVIOUS RUN</span>' : ''}<h2>${esc(f.title)}</h2><span class="finding-status ${esc(f.status)}">${esc(states[f.status])}</span>${readableFields(f.structured,[['First recorded',date(f.firstSeen)],['Latest recorded',date(f.lastSeen)],['Occurrences',f.count]])}<h3>What this tells us</h3><p>${esc(f.meaning)}</p><p>${esc(recovery)}</p><h3>Manual checks</h3>${f.steps.map((step,i) => `<label class="manual-step"><input type="checkbox" data-step="${i}" ${source.notes?.tried?.[id]?.includes(i) ? 'checked' : ''} ${prior ? 'disabled' : ''}><span>${esc(step)}</span></label>`).join('')}${!prior ? `<p class="muted">Tick steps you’ve tried, then save to keep your notes.</p><button id="review-finding" class="button secondary" ${report.notes.reviewed.includes(id) ? 'disabled' : ''}>${report.notes.reviewed.includes(id) ? 'Reviewed' : 'Mark reviewed'}</button>` : ''}${f.link ? ` <button class="text-button" data-reference="${esc(f.link)}">Microsoft guidance ↗</button>` : ''}<details class="detail-section"><summary>Why this was included</summary><p>${esc(f.relevance.reason)}</p>${related.map(c => `<p>${esc(c.reason)}</p>`).join('')}</details><details class="detail-section"><summary>Original evidence (${f.evidence.length} events)</summary>${f.evidence.map(rawEvent).join('')}<details><summary>Structured signature</summary><pre>${esc(JSON.stringify(f.structured,null,2))}</pre></details></details>`;
+  $('detail-content').innerHTML = `${prior ? '<span class="mode-tag">PREVIOUS RUN</span>' : ''}<h2>${esc(f.title)}</h2><span class="finding-status ${esc(f.status)}">${esc(states[f.status])}</span>${readableFields(f.structured,[['First recorded',date(f.firstSeen)],['Latest recorded',date(f.lastSeen)],['Occurrences',f.count]])}<h3>What this tells us</h3><p>${esc(f.meaning)}</p><p>${esc(recovery)}</p>${explain(f)}<h3>Manual checks</h3>${f.steps.map((step,i) => `<label class="manual-step"><input type="checkbox" data-step="${i}" ${source.notes?.tried?.[id]?.includes(i) ? 'checked' : ''} ${prior ? 'disabled' : ''}><span>${esc(step)}</span></label>`).join('')}${!prior ? `<p class="muted">Tick steps you’ve tried, then save to keep your notes.</p><button id="review-finding" class="button secondary" ${report.notes.reviewed.includes(id) ? 'disabled' : ''}>${report.notes.reviewed.includes(id) ? 'Reviewed' : 'Mark reviewed'}</button>` : ''}${f.link ? ` <button class="text-button" data-reference="${esc(f.link)}">Microsoft guidance ↗</button>` : ''}<details class="detail-section"><summary>Why this was included</summary><p>${esc(f.relevance.reason)}</p>${related.map(c => `<p>${esc(c.reason)}</p>`).join('')}</details><details class="detail-section"><summary>Original evidence (${f.evidence.length} events)</summary>${f.evidence.map(rawEvent).join('')}<details><summary>Structured signature</summary><pre>${esc(JSON.stringify(f.structured,null,2))}</pre></details></details>`;
   if (!$('detail-dialog').open) $('detail-dialog').showModal(); updateControls();
   if (!prior && report.notes.reviewed.includes(id)) $('review-finding').disabled = true;
 }
 function showEvent(key) {
   const e = report.events.find(e => e.eventKey === key); if (!e) return;
   detailId = detailRun = undefined;
-  $('detail-content').innerHTML = `<h2>${esc(eventTitle(e))}</h2>${readableFields(e.structured,[['Recorded',date(e.time)],['Source',e.provider],['Event ID',e.id],['Outcome',e.outcome]])}<h3>Original message</h3><p>${esc(e.message || 'No rendered message available.')}</p><details><summary>Technical evidence</summary><pre>${esc(JSON.stringify(e,null,2))}</pre></details>`;
+  $('detail-content').innerHTML = `<h2>${esc(eventTitle(e))}</h2>${readableFields(e.structured,[['Recorded',date(e.time)],['Provider',e.provider],['Channel',e.log],['Record',e.recordId ?? 'Unavailable'],['Level',level(e)],['Event ID',e.id],['Outcome',e.outcome]])}<h3>Original message</h3><p>${esc(e.message || 'No rendered message available.')}</p>${e.truncatedFields?.length?`<p class="coverage-error">Truncated fields · ${esc(e.truncatedFields.join(', '))}</p>`:''}
+    <button id="copy-event" class="button secondary">Copy event details</button><h3>Associated findings</h3>
+    ${eventLog.related(key).map(f=>`<button class="text-button" data-finding="${esc(f.id)}">${esc(f.title)}</button>`).join('') || 'No linked findings'}
+    <details><summary>Technical evidence</summary><pre>${esc(JSON.stringify(e,null,2))}</pre></details>`;
+  $('copy-event').onclick=async()=>{ try {await api.copyText(JSON.stringify(e,null,2)); toast('Event details copied.');} catch(error) {toast(error.message);} };
   if (!$('detail-dialog').open) $('detail-dialog').showModal();
 }
 function showRun(index) {
@@ -265,39 +400,32 @@ function showRun(index) {
   $('detail-content').innerHTML = `<span class="mode-tag">PREVIOUS RUN</span><h2>${esc(date(run.collectedAt))}</h2><p>${esc(run.problemDescription || report.problemDescription || 'General device check')}</p><p>${run.events?.length ?? run.eventCount ?? 0} events · ${esc(run.status)}</p>${run.timeWindow ? `<p>${esc(date(run.timeWindow.start))} – ${esc(date(run.timeWindow.end))}</p>` : ''}${findings}${coverage}${run.events ? `<details><summary>All original events (${run.events.length})</summary>${run.events.map(rawEvent).join('')}</details>` : ''}${run.snapshots?.length ? `<details><summary>Retained configuration snapshots</summary><pre>${esc(JSON.stringify(run.snapshots,null,2))}</pre></details>` : ''}${run.notes ? `<details><summary>Retained notes</summary><pre>${esc(JSON.stringify(run.notes,null,2))}</pre></details>` : ''}`;
   if (!$('detail-dialog').open) $('detail-dialog').showModal();
 }
-function renderEvidence() {
-  const q = $('evidence-search').value.toLowerCase();
-  const events = (report?.events || []).filter(e => !q || `${e.id} ${e.provider} ${e.log} ${e.component} ${e.message}`.toLowerCase().includes(q));
-  $('evidence-list').innerHTML = !report ? '<p class="empty-state">Start an investigation or open a saved one to see evidence.</p>' : events.length ? events.slice(0,evidenceLimit).map(e => `<button class="evidence-row" data-event="${esc(e.eventKey)}"><strong>${esc(eventTitle(e))}</strong><span>${esc(date(e.time))} · ${esc(e.provider)} · Event ${e.id}</span></button>`).join('') : '<p class="empty-state">No matching events. Review collection coverage before ruling out a cause.</p>';
-  $('more-evidence').hidden = events.length <= evidenceLimit;
-}
-function renderHistory() {
-  $('history-list').innerHTML = saved.length ? saved.map(s => `<button class="history-card" data-saved="${esc(s.id)}"><strong>${esc(s.problemDescription || 'General device check')}</strong><p>${s.mode === 'demo' ? 'SAMPLE · ' : ''}${esc(date(s.collectedAt || s.updatedAt))} · ${s.events?.length || 0} events · ${s.runs?.length || 0} earlier runs</p></button>`).join('') : '<p class="empty-state">No saved investigations yet. Save a result to keep its evidence and notes here.</p>';
-  $('clear-history').hidden = !saved.length;
-}
 function setView(next) {
-  view = next; for (const name of ['investigation','health','performance','evidence','history']) $(`${name}-view`).hidden = name !== view;
+  view = next; for(const page of document.querySelectorAll('main > section')) page.hidden=page.id!==view+'-view';
+  updateBar();
+  if(view==='overview') renderOverview();
+  if(view==='diagnostics') diagnostics.refresh();
   $('notice').hidden=noticeView!==view || !$('notice').textContent;
-  document.querySelectorAll('[data-view]').forEach(el => { el.classList.toggle('active', el.dataset.view === view); el.setAttribute('aria-current', el.dataset.view === view ? 'page' : 'false'); });
-  $('page-name').textContent = {investigation:'Investigation',health:'Device health',performance:'Performance',evidence:'Evidence',history:'Saved investigations'}[view];
-  $('page-icon').innerHTML = icon({investigation:'search',health:'pulse',performance:'cpu',evidence:'layers',history:'history'}[view]);
-  document.querySelector('.private-pill').innerHTML=icon('shield')+(view==='performance'?'Local & controlled':'Read-only & local');
-  if (view === 'history') renderHistory(); if (view === 'evidence') renderEvidence(); if (view === 'health') { renderHealth(); updateControls(); } window.scrollTo({top:0});
+  document.querySelectorAll('nav [data-view]').forEach(el => { el.classList.toggle('active', el.dataset.view === view); el.setAttribute('aria-current', el.dataset.view === view ? 'page' : 'false'); });
+  const nav=document.querySelector('nav [data-view="'+view+'"]');
+  $('page-name').textContent=nav.title;
+  $('page-icon').innerHTML=icon(nav.querySelector('[data-icon]').dataset.icon);
+  if (view === 'history') renderHistory(); if (view === 'evidence') eventLog.render(); if (view === 'health') { renderHealth(); updateControls(); } window.scrollTo({top:0});
   if(view==='history')performanceUI?.renderHistory();
 }
 function setResultTab(next) {
   resultTab = next;
   $('summary').hidden = next !== 'overview';
   $('health-shortcut').hidden = next !== 'overview' || !report;
-  for (const name of ['overview','timeline','changes']) { $(`result-${name}`).hidden = name !== next; $(`tab-${name}`).classList.toggle('active', name === next); $(`tab-${name}`).setAttribute('aria-selected', String(name === next)); $(`tab-${name}`).tabIndex = name === next ? 0 : -1; }
+  for (const name of ['overview','timeline','changes','notes']) { $(`result-${name}`).hidden = name !== next; $(`tab-${name}`).classList.toggle('active', name === next); $(`tab-${name}`).setAttribute('aria-selected', String(name === next)); $(`tab-${name}`).tabIndex = name === next ? 0 : -1; }
 }
 function note(action) {
-  if (locked() || !report || detailRun) return;
+  if (locked() || !report || (detailRun && !action.text)) return;
   const sessionId = report.id, findingId = detailId; pendingNotes++; updateControls();
   noteQueue = noteQueue.then(async () => {
     try {
-      const updated = await api.note({sessionId,findingId,...action});
-      if (report?.id === sessionId) { report = updated; revision++; render(); }
+      const updated = await api.note({sessionId,...(action.text?{}:{findingId}),...action});
+      if (report?.id === sessionId) { report = updated; if(action.text && $('case-entry').value.trim()===action.text) $('case-entry').value=''; revision++; render(); }
     } catch (error) { toast(`Notes not updated: ${error.message}`); }
     finally { pendingNotes--; updateControls(); if (report?.id === sessionId && detailId === findingId && $('detail-dialog').open) showFinding(findingId); }
   });
@@ -307,7 +435,8 @@ function renderSharePreview() {
   const full = $('export-format').value === 'full';
   $('share-options').hidden = full;
   $('share-help').textContent = full ? 'Full evidence is unredacted, including raw messages, configuration and earlier runs. Review it carefully before sharing.' : 'The summary omits raw logs. Review this preview for personal details before sharing.';
-  const options = {redactUsernames:$('redact-usernames').checked,redactPaths:$('redact-paths').checked,redactIPs:$('redact-ips').checked,redactNetworks:$('redact-networks').checked};
+  $('hide-notes').hidden=shareContext==='performance';
+  const options = {includeCaseNotes:!$('redact-notes').checked,redactUsernames:$('redact-usernames').checked,redactPaths:$('redact-paths').checked,redactIPs:$('redact-ips').checked,redactNetworks:$('redact-networks').checked};
   $('share-preview').textContent = shareContext==='performance' ? buildPerformanceReport(performanceUI.getSession(),{...options,full}) : full ? buildReport(report) : buildShareReport(report,options);
 }
 
@@ -318,27 +447,39 @@ checkboxes.forEach(c => c.onchange = () => { manual = true; updatePlan(); });
 $('suggest-modules').onclick = () => { manual = false; updatePlan(); };
 $('targeted-mode').onclick = () => setMode('targeted'); $('general-mode').onclick = () => setMode('general');
 $('demo-button').onclick = () => replaceCurrent(async () => {
-  const input = {mode:'targeted',problemDescription:'Outlook crashes when Wi-Fi disconnects; Windows updates also fail.',hours:24,categories:['applications','windows-update','networking','system']};
+  const input = {mode:'targeted',profileId:'general',problemDescription:'Outlook crashes when Wi-Fi disconnects; Windows updates also fail.',hours:24,categories:['applications','windows-update','networking','system']};
   $('problem').value = input.problemDescription; await collect(input,true);
 });
 $('new-button').onclick = () => replaceCurrent(async () => {
-  report = undefined; revision++; savedRevision = -1; $('investigation-result').hidden = true; $('investigation-form').hidden = $('setup-heading').hidden = false;
-  $('notice').hidden = true; $('problem').value = ''; $('hours').value = '24'; $('time-mode').value = 'lookback'; setMode('general'); $('nav-count').hidden = true; renderEvidence(); renderHealth(); $('investigate-button').focus();
+  setView('investigation'); report = undefined; selected=undefined; revision++;
+  $('profile-select').value=''; $('profile-help').textContent=''; eventLog.reset(); savedRevision = -1; $('investigation-result').hidden = true; $('investigation-form').hidden = $('setup-heading').hidden = false;
+  $('notice').hidden = true; $('problem').value = ''; $('hours').value = defaultHours.value; $('time-mode').value = 'lookback'; setMode('general'); $('nav-count').hidden = true; eventLog.render(); renderHealth(); $('investigate-button').focus();
 });
+$('overview-new').onclick=()=>$('new-button').click();
+$('overview-quick').onclick=()=>replaceCurrent(async()=>{
+  setView('investigation');
+  await collect({mode:'general',profileId:'general',problemDescription:'',hours:Number(defaultHours.value)});
+  if(report && report.status==='completed' && $('notice').hidden) setView('overview');
+});
+$('overview-export').onclick=()=>$('export-button').click();
 $('health-save').onclick = () => { if (!locked()) saveCurrent(); };
 $('health-refresh').onclick = () => replaceCurrent(async () => {
   const sample = report?.mode === 'demo';
-  const input = {mode:'general',problemDescription:'',hours:report?.timeWindow.hours || 24,...(report ? {sessionId:report.id} : {})};
+  const input = report ? {
+    sessionId:report.id,mode:report.scanMode,problemDescription:report.problemDescription,
+    hours:report.timeWindow.hours,...(report.profileId?{profileId:report.profileId}:{}),
+    categories:[...new Set([...report.diagnosticCategories,'system'])]
+  } : {mode:'general',problemDescription:'',hours:Number(defaultHours.value)};
   setView('investigation');
   await collect(input,sample);
   setView('health');
 });
-$('rerun-button').onclick = () => replaceCurrent(() => collect({mode:report.scanMode,problemDescription:report.problemDescription,hours:report.timeWindow.hours,categories:report.diagnosticCategories,sessionId:report.id}, report.mode === 'demo'));
+$('rerun-button').onclick = () => replaceCurrent(() => collect({mode:report.scanMode,...(report.profileId?{profileId:report.profileId}:{}),problemDescription:report.problemDescription,hours:report.timeWindow.hours,categories:report.diagnosticCategories,sessionId:report.id}, report.mode === 'demo'));
 $('rerun-button').title = 'Collect a fresh lookback window ending now and compare it with this run.';
 $('save-button').onclick = () => { if (!locked()) saveCurrent(); };
 $('cancel-button').onclick = async () => { try { const result = await api.cancel(); if (result.accepted) { $('cancel-button').disabled = true; $('cancel-button').textContent = 'Cancelling…'; } } catch (error) { notify(error.message,true); } };
 $('export-button').onclick = async () => { if (locked() || !report) return; await noteQueue; shareContext='investigation'; $('export-format').value = 'summary'; renderSharePreview(); $('share-dialog').showModal(); };
-for (const id of ['export-format','redact-usernames','redact-paths','redact-ips','redact-networks']) $(id).onchange = renderSharePreview;
+for (const id of ['export-format','redact-notes','redact-usernames','redact-paths','redact-ips','redact-networks']) $(id).onchange = renderSharePreview;
 $('confirm-export').onclick = async () => {
   $('confirm-export').disabled = true;
   try { const result = await api.exportReport({name:`eventtrail-${shareContext==='performance'?'performance':report.mode}-${new Date().toISOString().slice(0,10)}.md`,text:$('share-preview').textContent}); if (result.saved) { $('share-dialog').close(); toast('Report exported.'); } }
@@ -360,13 +501,18 @@ $('clear-history').onclick = async () => {
 for (const id of ['category','finding-search','show-context']) $(id).addEventListener(id === 'finding-search' ? 'input' : 'change',renderFindings);
 $('timeline-context').onchange = () => { timelineLimit = 60; renderTimeline(); };
 $('more-timeline').onclick = () => { timelineLimit += 60; renderTimeline(); };
-$('evidence-search').oninput = () => { evidenceLimit = 60; renderEvidence(); }; $('more-evidence').onclick = () => { evidenceLimit += 60; renderEvidence(); };
+
 $('close-detail').onclick = () => $('detail-dialog').close(); $('close-info').onclick = () => $('info-dialog').close(); $('how-button').onclick = () => $('info-dialog').showModal();
 $('detail-content').addEventListener('change', event => { if (event.target.dataset.step !== undefined) note({type:'step',step:Number(event.target.dataset.step),checked:event.target.checked}); });
-document.querySelector('.result-tabs').addEventListener('keydown', event => { if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return; event.preventDefault(); const keys = ['overview','timeline','changes']; const index = keys.indexOf(resultTab); const next = event.key === 'Home' ? keys[0] : event.key === 'End' ? keys.at(-1) : keys[(index+(event.key === 'ArrowRight' ? 1 : 2))%3]; setResultTab(next); $(`tab-${next}`).focus(); });
+document.querySelector('.result-tabs').addEventListener('keydown', event => { if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return; event.preventDefault(); const keys = ['overview','timeline','changes','notes']; const index = keys.indexOf(resultTab); const next = event.key === 'Home' ? keys[0] : event.key === 'End' ? keys.at(-1) : keys[(index+(event.key === 'ArrowRight' ? 1 : keys.length-1))%keys.length]; setResultTab(next); $(`tab-${next}`).focus(); });
 document.addEventListener('click', async event => {
   const el = event.target.closest('button'); if (!el || el.disabled) return;
+  if(el.hasAttribute('data-readings')) {
+    const panel=$('profile-readings').querySelector('details');
+    if(panel) {panel.open=true; panel.querySelector('summary').focus(); panel.scrollIntoView({block:'start'});}
+  }
   if (el.hasAttribute('data-collection')) {
+    if(view!=='investigation') setView('investigation');
     const details = $('sources').closest('details'); details.open = true;
     const firstSource = $('sources').querySelector('details'); if (firstSource) firstSource.open = true;
     details.querySelector('summary').focus(); details.scrollIntoView({block:'start',behavior:'smooth'});
@@ -375,11 +521,38 @@ document.addEventListener('click', async event => {
   if (el.hasAttribute('data-health-changes')) { setView('investigation'); setResultTab('changes'); document.querySelector('.result-tabs').scrollIntoView({block:'start'}); }
   if (el.hasAttribute('data-health-sample')) replaceCurrent(async () => { await collect({mode:'general',problemDescription:'',hours:24},true); setView('health'); });
   if (el.dataset.resultTab) setResultTab(el.dataset.resultTab);
-  if (el.dataset.finding) showFinding(el.dataset.finding,el.dataset.prior === 'true');
+  if(el.hasAttribute('data-sample')) replaceCurrent(async()=>{
+    setView('investigation');
+    await collect({mode:'general',profileId:'general',problemDescription:'',hours:24},true);
+    setView('overview');
+  });
+  if(el.hasAttribute('data-timeline')) { setView('investigation'); setResultTab('timeline'); }
+  if(el.dataset.related) {
+    eventLog.reset(); $('event-finding').value=el.dataset.related; setView('evidence');
+  }
+  if(el.dataset.inspect) {
+    selected=el.dataset.inspect; $('category').value='all'; $('finding-search').value='';
+    setView('investigation'); setResultTab('overview'); renderFindings();
+    $('finding-guide').scrollIntoView({block:'nearest'});
+    document.querySelector('.finding-card[aria-pressed=true]')?.focus({preventScroll:true});
+  }
+  if(el.dataset.finding) {
+    if(el.dataset.prior!=='true') {
+      selected=el.dataset.finding;
+      if(el.classList.contains('finding-card') && el.getAttribute('aria-pressed')==='false') {
+        renderFindings();
+        document.querySelector('.finding-card[aria-pressed=true]')?.focus({preventScroll:true});
+        return;
+      }
+      renderFindings();
+    }
+    showFinding(el.dataset.finding,el.dataset.prior === 'true');
+  }
   if (el.dataset.event) showEvent(el.dataset.event);
   if (el.dataset.run !== undefined) showRun(Number(el.dataset.run));
   if (el.dataset.saved) replaceCurrent(async () => {
     const data = await api.openInvestigation(el.dataset.saved); setReport(data,true);
+    $('profile-select').value=report.profileId==='general'?'':report.profileId || '';
     $('problem').value = report.problemDescription; $('hours').value = report.timeWindow.hours; setMode(report.scanMode); manual = true;
     checkboxes.forEach(c => c.checked = report.diagnosticCategories.includes(c.value)); updatePlan();
   });
@@ -389,12 +562,14 @@ document.addEventListener('click', async event => {
 window.addEventListener('beforeunload', event => { if (dirty() || pendingNotes || performanceBusy || performanceUI?.hasUnsaved()) { event.preventDefault(); event.returnValue = ''; } });
 if (!api) { notify('Open EventTrail using the desktop launcher.',true); $('investigate-button').disabled = $('demo-button').disabled = true; }
 else {
-  api.onProgress(progress => { if (!busy) return; $('module-progress').innerHTML = progress.moduleProgress.map(m => `<div class="progress-row ${esc(m.status)}"><span>${esc(names[m.moduleId])}</span><span>${esc(m.status)}${m.eventCount !== undefined ? ` · ${m.eventCount} events` : ''}${m.error ? ` · ${esc(m.error.message)}` : ''}</span></div>`).join(''); });
+  api.getDiagnostics().then(setStatus).catch(()=>{ $('privilege').textContent='Privilege unknown'; });
+  api.onProgress(progress => { if (!busy) return;
+    $('operation').textContent='Collecting · '+progress.moduleProgress.filter(m=>!['running','queued','collecting'].includes(m.status)).length+' / '+progress.moduleProgress.length+' stages'; $('module-progress').innerHTML = progress.moduleProgress.map(m => `<div class="progress-row ${esc(m.status)}"><span>${esc(names[m.moduleId] || m.moduleId)}</span><span>${esc(m.status)}${m.eventCount !== undefined ? ` · ${m.eventCount} events` : ''}${m.error ? ` · ${esc(m.error.message)}` : ''}</span></div>`).join(''); });
   api.getSession().then(session => { $('version').textContent = `Desktop · v${session.version}`; liveAvailable = session.liveAvailable; updateControls(); if (!liveAvailable) notify('Live collection requires Windows. You can still try a sample.'); }).catch(error => notify(error.message,true));
   api.loadScans().then(scans => { saved = scans; renderHistory(); }).catch(error => notify(error.message,true));
 }
 const themeQuery = matchMedia('(prefers-color-scheme: dark)');
-let preferredTheme = 'system';
+let preferredTheme = 'dark';
 try { const stored=localStorage.getItem('eventtrail-theme'); if (['dark','light','system'].includes(stored)) preferredTheme=stored; } catch {}
 function applyAppearance() {
   document.documentElement.dataset.theme = preferredTheme === 'system' ? themeQuery.matches ? 'dark' : 'light' : preferredTheme;
@@ -410,4 +585,4 @@ themeQuery.addEventListener('change',applyAppearance);
 applyAppearance();
 api?.setTheme(preferredTheme).catch(error => toast(error.message));
 performanceUI=initPerformance({api,onBusyChange:value=>{performanceBusy=value;updateControls();},notice:notify,navigate:setView,confirmReplace:()=>confirmChoice({title:'Save this performance check?',message:'Your latest performance readings and action outcomes have not been saved.'}),openExport:()=>{shareContext='performance';$('export-format').value='summary';renderSharePreview();$('share-dialog').showModal();}});
-renderEvidence(); renderHistory(); renderHealth(); setMode('general');
+eventLog.reset(); renderHistory(); renderHealth(); setMode('general'); setView('overview');

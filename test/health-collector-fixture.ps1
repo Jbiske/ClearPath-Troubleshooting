@@ -1,5 +1,5 @@
 # Offline collector contract: all provider calls are mocked, no host data is queried.
-param([switch]$DenyBattery,[switch]$DenyBios,[switch]$Bundled)
+param([switch]$DenyBattery,[switch]$DenyBios)
 $ErrorActionPreference='Stop'
 function Get-CimInstance {
     param([string]$ClassName,[string]$Namespace,[string]$Filter,[int]$OperationTimeoutSec)
@@ -35,5 +35,4 @@ function Get-CimInstance {
 function Get-ItemPropertyValue { param($LiteralPath,$Name); 123 }
 function Get-PhysicalDisk { [CmdletBinding()]param(); [pscustomobject]@{UniqueId='fixture-disk';FriendlyName='Fixture SSD';DeviceId=0;MediaType='SSD';BusType='NVMe';Size=100000000000;HealthStatus='Healthy';OperationalStatus=@('OK')} }
 function Get-StorageReliabilityCounter { [CmdletBinding()]param([Parameter(ValueFromPipeline=$true)]$PhysicalDisk); process { throw 'Counters unavailable' } }
-$scriptPath=if ($Bundled) { '../release-desktop/win-unpacked/resources/collector/health.ps1' } else { '../scripts/collectors/health.ps1' }
-& (Join-Path $PSScriptRoot $scriptPath)
+& (Join-Path $PSScriptRoot 'fixtures/health.ps1')

@@ -1,7 +1,7 @@
 {
   "name": "clearpath-windows-diagnostics",
-  "version": "0.8.1",
-  "description": "A local Windows troubleshooting assistant",
+  "version": "0.9.0",
+  "description": "Windows Diagnostics & Troubleshooting",
   "repository": "https://github.com/Jbiske/ClearPath-Troubleshooting.git",
   "author": "EventTrail",
   "main": "desktop/main.mjs",
@@ -10,9 +10,10 @@
   "scripts": {
     "check": "node scripts/check-source.mjs",
     "prestart": "node scripts/build-collector.mjs",
-    "start": "electron .",
+    "start": "node scripts/start-desktop.mjs",
     "build:collector": "node scripts/build-collector.mjs",
     "test": "node --test",
+    "test:operations": "node scripts/operations-smoke.cjs",
     "test:ui": "node scripts/run-ui-smoke.mjs",
     "test:collector": "node scripts/check-collector.mjs",
     "build": "node scripts/build-desktop.mjs",
@@ -37,8 +38,7 @@
         "filter": [
           "EventTrail.Collector.exe",
           "EventTrail.Performance.exe",
-          "EventTrail.Performance.exe.config",
-          "health.ps1"
+          "EventTrail.Performance.exe.config"
         ]
       }
     ],
@@ -69,7 +69,7 @@
   "devDependencies": {
     "@electron/asar": "3.4.1",
     "app-builder-lib": "26.15.3",
-    "electron": "44.7.0",
+    "electron": "44.13.3",
     "electron-builder": "26.15.3"
   }
 }

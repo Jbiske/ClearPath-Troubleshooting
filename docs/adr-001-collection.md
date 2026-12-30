@@ -1,6 +1,6 @@
 # ADR 001 — Collection protocol v1 with separate Windows helpers
 
-Accepted for EventTrail 0.8.1 on 2026-12-29. Release acceptance still depends on the [Windows checks](stabilization.md).
+This historical decision was accepted for EventTrail 0.8.1 on 2026-12-29. The [0.9.0 architecture decision](adr-002-workbench.md) updates the runtime health path, source inventory and packaging. The script, four-file bundle and 18-source count below apply to 0.8.1. See the [0.9.0 validation record](workbench-0.9.md) for current release gates.
 
 ## Context
 

@@ -1,4 +1,4 @@
-# Current device snapshots only. The .NET investigation collector owns System and Setup events.
+# Frozen 0.8.1 parity fixture only. Never ship or invoke in the application.
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $WarningPreference='SilentlyContinue'

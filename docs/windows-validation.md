@@ -1,6 +1,6 @@
 # Windows validation
 
-Current results, reproduction steps and pending VM checks are in [stabilization](stabilization.md). The historical records below describe separate parent builds. Their requirements and counts apply only to the stated versions.
+Current results, reproduction steps and pending VM checks are in the [0.9.0 workbench validation record](workbench-0.9.md). See the [0.9.0 architecture decision](adr-002-workbench.md) for the current collection design. The [0.8.1 stabilization record](stabilization.md) and the older records below are historical. Their requirements and counts apply only to the stated versions.
 
 ## EventTrail 0.8 Performance validation
 

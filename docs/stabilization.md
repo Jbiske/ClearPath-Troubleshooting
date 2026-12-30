@@ -1,5 +1,7 @@
 # EventTrail 0.8.1 stabilization record
 
+This page preserves the historical 0.8.1 checks, results and release decision. For 0.9.0 see the [workbench validation record](workbench-0.9.md) and [architecture decision](adr-002-workbench.md).
+
 **Release acceptance is pending.** Automated tests, two Windows x64 builds and live collector checks passed on December 29, 2026. Windows Application Control blocked a direct launch of the unsigned unpacked desktop executable. No policy change, elevation or exception was requested. Installer execution and direct desktop launch still need an approved Windows VM. The UI redesign remains deferred.
 
 The starting point was the December 12 merge at `8aa0edc7659d09642cc4f00a584cb52f27738c36`, verified against remote `main`. These results cover the local stabilization changes on top of that commit. See the [43-block conflict inventory and parent comparison](merge-audit.md) and [collection decision](adr-001-collection.md).

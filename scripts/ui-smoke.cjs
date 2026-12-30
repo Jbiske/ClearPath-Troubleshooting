@@ -25,6 +25,21 @@ async function start() {
   const handle = (name, fn) => ipcMain.handle(`clearpath:${name}`, (_event, ...args) => fn(...args));
   const {version} = require(path.join(root, 'package.json'));
   handle('session', () => ({liveAvailable:true, version}));
+  const status={version,installation:'UI fixture',platform:'Windows x64 · compatible',privilege:'Standard',deviceName:'LAB-WS-042',edition:'Windows 11 Pro',build:'26100',
+    collectors:['Investigation','Performance'].map((name,i)=>({name,status:'Ready',version,protocolVersion:1,detail:i?'Framework 4.8':'Bundled .NET 10'})),
+    providers:[],storage:'Not checked',logging:{writable:true,dropped:0},lastSuccess:null,recentFailures:[]};
+  const entry={timestamp:new Date().toISOString(),level:'error',component:'collector',code:'ET-COLLECTOR-MISSING',message:'The collector is missing.',operationId:'fixture'};
+  status.recentFailures.push(entry);
+  const copies=[],bundles=[];
+  let cancellationProbe, completeCancelled;
+  handle('diagnostics',()=>status);
+  handle('preflight',()=>({...status,storage:'Writable',checkedAt:entry.timestamp,providers:[{name:'Storage health',status:'Partial',detail:'Some counters require additional permissions.'}]}));
+  handle('cancel-preflight',()=>({accepted:true}));
+  handle('logs',filters=>filters.search==='no-match'?{total:0,entries:[]}:{total:1,entries:[entry]});
+  handle('log-directory',()=>true);
+  handle('support-preview',()=>({id:'fixture',text:'{"redacted":true}'}));
+  handle('support-export',id=>{bundles.push(id);return {saved:true};});
+  handle('copy-text',value=>copies.push(value));
   handle('theme', theme => { nativeTheme.themeSource=theme; updateWindowAppearance(win,nativeTheme.shouldUseDarkColors); return {theme}; });
   handle('plan', selectModules);
   handle('demo', request => {
@@ -34,10 +49,13 @@ async function start() {
   });
   handle('investigate', request => {
     investigationRequests.push(structuredClone(request));
+    if(cancellationProbe) return new Promise(resolve=>{
+      completeCancelled=()=>resolve({...cancellationProbe,status:'cancelled'});
+    });
     if (nextInvestigation) { const result = nextInvestigation; nextInvestigation = undefined; sessions.set(result.id,result); return result; }
     throw new Error('Live collection is unavailable in UI smoke checks.');
   });
-  handle('cancel', () => ({accepted:false}));
+  handle('cancel', () => {completeCancelled?.(); return {accepted:!!completeCancelled};});
   handle('load-scans', () => saved);
   handle('save-investigation', async id => {
     await new Promise(resolve => setTimeout(resolve, 60));
@@ -99,7 +117,7 @@ async function start() {
     await run(`document.getElementById('toast').hidden = true`);
     await run(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
     await settle();
-    await fs.writeFile(path.join(output, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    await fs.writeFile(path.join(output, `${name}.png`), (await win.webContents.capturePage()).resize({width:win.getContentSize()[0],quality:'best'}).toPNG());
   };
   const scrollToTabs = () => run(`window.scrollTo({top:document.querySelector('.result-tabs').getBoundingClientRect().top + scrollY - 72,behavior:'instant'})`);
   const layout = () => run(`({width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth})`);
@@ -117,6 +135,8 @@ async function start() {
   await settle();
   if (!win.getBackgroundColor().toLowerCase().endsWith('f3f6f8')) throw new Error(`Native window did not adopt the light surface: ${win.getBackgroundColor()}`);
   await capture('00-start-light');
+  await check('Overview opens empty without a scan',`!document.getElementById('overview-view').hidden && document.getElementById('overview-export').disabled && document.querySelector('[data-sample]')`);
+  await click('#overview-new');
   const theme = await run(`(() => {
     const root=getComputedStyle(document.documentElement), card=getComputedStyle(document.getElementById('investigation-form')), primary=getComputedStyle(document.getElementById('investigate-button'));
     const context=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
@@ -126,14 +146,14 @@ async function start() {
     const luminances=[luminance(foreground),luminance(background)].sort((a,b)=>b-a);
     return {colorScheme:root.colorScheme,backdropFilter:card.backdropFilter,surfaceAlpha:rgba(card.backgroundColor)[3]/255,primaryOpaque:foreground[3]===255&&background[3]===255,primaryContrast:(luminances[0]+.05)/(luminances[1]+.05)};
   })()`);
-  const glassThemeReady=theme.colorScheme.split(/\s+/).includes('light') && /blur\([1-9]/.test(theme.backdropFilter) && theme.surfaceAlpha>0 && theme.surfaceAlpha<1 && theme.primaryOpaque && theme.primaryContrast>=4.5;
-  checks.push({name:'light glass surfaces retain readable primary button contrast',passed:glassThemeReady});
-  if (!glassThemeReady) throw new Error(`Glass theme failed readability or surface checks: ${JSON.stringify(theme)}`);
+  const themeReady=theme.colorScheme.split(/\s+/).includes('light') && theme.backdropFilter==='none' && theme.surfaceAlpha===1 && theme.primaryOpaque && theme.primaryContrast>=4.5;
+  checks.push({name:'light opaque workbench surfaces retain readable primary button contrast',passed:themeReady});
+  if (!themeReady) throw new Error(`Workbench theme failed readability or surface checks: ${JSON.stringify(theme)}`);
   const fallbackCSS=await win.webContents.insertCSS('*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}');
   try {
     win.setSize(840,640); await settle();
     await check('general scan controls remain visible and fit without backdrop blur', `getComputedStyle(document.getElementById('investigation-form')).backdropFilter==='none' && document.documentElement.scrollWidth<=innerWidth && ['general-mode','targeted-mode','investigate-button'].every(id=>{const element=document.getElementById(id),rect=element.getBoundingClientRect();return rect.width>0&&rect.height>0&&rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight&&!element.disabled;})`);
-    await capture('13-glass-fallback');
+    await capture('13-compact-setup');
   } finally {
     await win.webContents.removeInsertedCSS(fallbackCSS);
     win.setSize(1400,980); await settle();
@@ -141,7 +161,7 @@ async function start() {
   await run(`document.getElementById('theme-select').value='dark';document.getElementById('theme-select').dispatchEvent(new Event('change'))`);
   await check('dark appearance updates and persists the preference', `document.documentElement.dataset.theme==='dark' && localStorage.getItem('eventtrail-theme')==='dark'`);
   await settle();
-  if (!win.getBackgroundColor().toLowerCase().endsWith('11161c')) throw new Error(`Native window did not adopt the dark surface: ${win.getBackgroundColor()}`);
+  if (!win.getBackgroundColor().toLowerCase().endsWith('0b131d')) throw new Error(`Native window did not adopt the dark surface: ${win.getBackgroundColor()}`);
   await check('header blends with the page and defines a window drag region', `getComputedStyle(document.querySelector('.topbar')).backgroundColor===getComputedStyle(document.body).backgroundColor && getComputedStyle(document.querySelector('.topbar')).borderBottomWidth==='0px' && getComputedStyle(document.querySelector('.topbar')).getPropertyValue('-webkit-app-region')==='drag'`);
   if (process.platform==='win32') await check('native caption controls have space beside the header content', `(() => { const area=navigator.windowControlsOverlay.getTitlebarAreaRect(); return area.height>0 && document.querySelector('.private-pill').getBoundingClientRect().right<=area.x+area.width; })()`);
   await click('[data-view=health]');
@@ -160,6 +180,8 @@ async function start() {
   await click('#demo-button');
   await check('sample starts unsaved', `document.getElementById('save-status').textContent.includes('Not saved') && !document.getElementById('investigation-result').hidden`);
   await capture('02-findings');
+  await click('[data-view=overview]'); await capture('overview');
+  await click('[data-view=investigation]');
   await click('[data-view=health]');
   await check('sample hardware is labeled and shows capacity separate from charge', `document.querySelector('.sample-banner').textContent.includes('SAMPLE DATA') && document.querySelector('.battery-reading').textContent.includes('65%') && document.getElementById('health-content').textContent.includes('39.0 Wh') && document.getElementById('health-content').textContent.includes('468')`);
   await check('each summary card and hardware reading has a decorative icon', `document.querySelectorAll('.health-metric .hardware-mark svg').length===4 && document.querySelectorAll('.hardware-values .reading-label svg').length===7 && [...document.querySelectorAll('.hardware-mark svg')].every(el=>el.getAttribute('aria-hidden')==='true')`);
@@ -341,7 +363,7 @@ async function start() {
   await click('#confirm-cancel');
   await check('cancelling replacement retains the health dashboard', `!document.getElementById('confirm-dialog').open && !document.getElementById('health-view').hidden && document.querySelectorAll('[data-run]').length===1`);
   await click('[data-view=performance]');
-  await check('Performance navigation opens the dedicated slow-PC workflow',`!document.getElementById('performance-view').hidden && document.querySelector('#performance-view h1').textContent==='Why is this PC slow?' && document.getElementById('performance-run-label').textContent==='Run Performance Check'`);
+  await check('Performance navigation opens the dedicated slow-PC workflow',`!document.getElementById('performance-view').hidden && document.querySelector('#performance-view h1').textContent==='Performance' && document.getElementById('performance-run-label').textContent==='Run Performance Check'`);
   await run(`document.getElementById('performance-run').click()`);
   await check('performance collection exposes real progress and cancellation',`!document.getElementById('performance-progress').hidden && !document.getElementById('performance-cancel').hidden && document.getElementById('performance-run').disabled`);
   await new Promise(resolve=>setTimeout(resolve,350));
@@ -372,6 +394,131 @@ async function start() {
   win.setSize(840,640);await settle();
   await check('performance cards fit the compact layout',`document.documentElement.scrollWidth<=innerWidth`);
   await capture('21-performance-840');
+  // Use actual DOM inputs and the same preload surface as a packaged renderer.
+  const input=async(id,value)=>{
+    await run(`(()=>{const el=document.getElementById(${JSON.stringify(id)}); el.value=${JSON.stringify(value)};
+      el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    await settle();
+  };
+  const go=async page=>click('nav [data-view="'+page+'"]');
+  for (const page of ['overview','investigation','evidence','performance','health','diagnostics','history','settings']) {
+    await go(page);
+    await check(page+' fits 840px with one active navigation target',`document.documentElement.scrollWidth<=innerWidth &&
+      document.querySelectorAll('nav [aria-current=page]').length===1 && !document.getElementById('${page}-view').hidden`);
+  }
+  win.setSize(1400,980); await settle();
+  await input('theme-select','system');
+  await check('system preference persists',`localStorage.getItem('eventtrail-theme')==='system'`);
+  await input('theme-select','dark');
+  await input('default-hours','72');
+  await check('new case lookback preference persists',`localStorage.getItem('eventtrail-hours')==='72'`);
+  await capture('settings');
+  await click('#how-button');
+  await check('workbench help dialog opens',`document.getElementById('info-dialog').open`);
+  await click('#close-info');
+  await go('diagnostics'); await click('#diagnostics-preflight');
+  await check('preflight presents partial provider and collector results',`document.getElementById('diagnostics-cards').textContent.includes('Storage health') && document.getElementById('diagnostics-cards').textContent.includes('Framework 4.8')`);
+  await click('#diagnostics-summary'); await click('#diagnostics-list [data-entry]');
+  await click('#diagnostics-copy'); await capture('diagnostics');
+  await check('diagnostics selection shows stable code',`document.getElementById('diagnostics-details').textContent.includes('ET-COLLECTOR-MISSING')`);
+  await input('diagnostics-search','no-match'); await click('#diagnostics-apply');
+  await check('operational log filter and empty state',`!document.querySelector('#diagnostics-list [data-entry]')`);
+  await click('#diagnostics-reset'); await click('#diagnostics-refresh'); await click('#diagnostics-directory');
+  await click('#diagnostics-support');
+  await check('support preview requires approval',`document.getElementById('diagnostics-preview').open && document.getElementById('diagnostics-json').textContent.includes('redacted')`);
+  await click('#diagnostics-close');
+  if(bundles.length) throw new Error('Preview cancellation exported a bundle.');
+  await click('#diagnostics-support'); await click('#diagnostics-export');
+  if(bundles.length!==1 || bundles[0]!=='fixture' || copies.length!==2) throw new Error('Support export or clipboard fixture mismatch.');
+  await go('performance');
+  for(const action of ['task-manager.open','startup.open','updates.open','restart.guide']) {
+    const button='[data-perf-action="'+action+'"]';
+    if(await run('!!document.querySelector('+JSON.stringify(button)+')')) {
+      await click(button);
+      if(action==='restart.guide') await click('#performance-guide-close');
+      await check('performance fixture action '+action,`document.getElementById('performance-results').textContent.includes('${action}')`);
+    }
+  }
+  await click('#performance-save');
+  await run("document.getElementById('performance-run').click()");
+  await click('#performance-cancel'); await settle();
+  await check('cancelled performance readings remain available',`document.querySelector('.performance-summary').textContent.includes('Partial observation')`);
+  await go('overview'); await click('#overview-new'); await click('#confirm-discard');
+  await check('new case follows lookback preference',`document.getElementById('hours').value==='72'`);
+  await click('#targeted-mode');
+  for (const profile of ['slow','crashes','updates','shutdown','network','hardware','services']) {
+    await input('profile-select',profile);
+    await check('profile selection '+profile,`document.getElementById('profile-help').textContent.length>15 && !document.getElementById('problem').required && document.querySelectorAll('.module-options :checked').length>0`);
+  }
+  await click('#investigate-button');
+  if(investigationRequests.at(-1)?.profileId!=='services') throw new Error('Profile not sent.');
+  await go('overview'); await click('#overview-quick');
+  if(investigationRequests.at(-1)?.profileId!=='general' || investigationRequests.at(-1).hours!==72) throw new Error('Quick scan options lost.');
+  await go('overview'); await click('[data-sample]');
+  await check('overview counters are interpreted and sample labeled',`!document.getElementById('sample-flag').hidden && document.querySelectorAll('.counter').length===5 && document.querySelectorAll('.finding-row').length>=2`);
+  await click('#overview-export'); await click('#close-share');
+  await click('.event-track [data-event]');
+  await check('timeline entry opens original evidence',`document.getElementById('detail-dialog').open && document.getElementById('detail-content').textContent.includes('Record')`);
+  await click('#copy-event'); await click('#close-detail');
+  if(copies.length!==3 || !JSON.parse(copies[2]).eventKey)throw new Error('Wrong event clipboard content.');
+  await click('[data-timeline]');
+  await check('full timeline opens',`!document.getElementById('result-timeline').hidden`);
+  await go('overview'); await click('.recommendation');
+  await check('recommendation selects linked finding and checks',`document.querySelector('.finding-card[aria-pressed=true]')?.dataset.finding===document.querySelector('.recommendation').dataset.inspect && document.querySelector('#finding-guide [data-finding]')`);
+  await click('#linked-evidence [data-related]');
+  await check('linked-event filter narrows evidence',`document.getElementById('event-finding').value && document.querySelectorAll('.evidence-row').length>0`);
+  await click('#reset-events');
+  const eventCount=await run(`document.querySelectorAll('.evidence-row').length`);
+  for(const id of ['level','provider','category','finding']){
+    const first=await run(`document.getElementById('event-${id}').options[1].value`);
+    await input('event-'+id,first);
+    await check('event filter '+id,`document.querySelectorAll('.evidence-row').length>0 && document.querySelectorAll('.evidence-row').length<${eventCount}`);
+    await click('#reset-events');
+  }
+  await input('event-id','1000');
+  await check('exact event ID filter',`document.querySelector('.evidence-row') && Array.from(document.querySelectorAll('.evidence-row code')).every(node=>node.textContent==='1000')`);
+  await input('event-from','2099-01-01'); await input('event-to','2000-01-01');
+  await check('invalid local date range',`document.getElementById('evidence-list').textContent.includes('end date')`);
+  await click('#reset-events'); await input('event-sort','id');
+  await check('numeric event ID sorting',`Array.from(document.querySelectorAll('.evidence-row code')).map(e=>Number(e.textContent)).every((v,i,a)=>!i || v>=a[i-1])`);
+  await input('evidence-search','impossible string in event');
+  await check('evidence search shows no-match state',`document.querySelector('#evidence-list .empty-state')`);
+  await click('#reset-events'); await go('investigation');
+  await input('finding-search','no such finding');
+  await check('finding search clears associated guidance',`!document.querySelector('#finding-guide [data-finding]')`);
+  await input('finding-search','');
+  await click('.finding-card:nth-of-type(2)');
+  await check('finding selection drives three panes',`document.querySelector('.finding-card[aria-pressed=true]').dataset.finding===document.querySelector('#linked-evidence [data-related]').dataset.related`);
+  await run(`document.getElementById('tab-overview').focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}))`);
+  await check('keyboard navigation activates and focuses case notes',`document.activeElement.id==='tab-notes' && !document.getElementById('result-notes').hidden`);
+  await input('note-kind','case-status'); await input('case-status','resolved'); await input('case-entry','Verified normal launch twice');
+  await click('#note-add'); await settle();
+  await check('verified resolution requires a recorded result',`document.getElementById('case-log').textContent.includes('Verified normal launch twice') && document.getElementById('mode-tag').textContent.includes('Resolved')`);
+  await click('#save-button'); await go('history'); await capture('history');
+  await input('case-filter','resolved'); await input('case-search','Verified normal launch twice');
+  await check('saved cases filter on status and technician entry',`document.querySelectorAll('[data-saved]').length===1`);
+  await click('[data-saved]'); await click('#tab-notes');
+  await check('case reopens with verification and saved state',`document.getElementById('case-log').textContent.includes('Verified normal launch twice') && document.getElementById('save-button').disabled`);
+  await click('#export-button');
+  await check('technician entries hidden by default',`!document.getElementById('share-preview').textContent.includes('Verified normal launch twice')`);
+  await click('#redact-notes');
+  await check('reviewer can explicitly include recent notes',`document.getElementById('share-preview').textContent.includes('Verified normal launch twice')`);
+  await click('#cancel-share');
+  await go('history'); await click('#clear-history'); await click('#confirm-discard');
+  await check('explicitly clearing fixture cases leaves performance history intact',`!document.querySelector('[data-saved]') && document.querySelector('[data-performance-saved]')`);
+  await go('overview'); await click('#overview-new');
+  await check('clearing history preserves open case as unsaved',`document.getElementById('confirm-dialog').open`);
+  await click('#confirm-discard');
+  await click('.collection-options summary'); await click('.module-options input'); await click('#suggest-modules');
+  await check('restore suggested categories',`document.querySelectorAll('.module-options input:checked').length===4`);
+  await go('overview');
+  await check('standalone performance readings carry an explicit label outside a case',`document.querySelector('.resource-note').textContent.includes('Performance check')`);
+  await go('investigation');
+  cancellationProbe=demo(general);
+  await click('#investigate-button');
+  await check('running investigation exposes cancellation',`!document.getElementById('scan-progress').hidden && !document.getElementById('cancel-button').disabled`);
+  await click('#cancel-button');
+  await check('cancelled case retains finished module evidence',`document.getElementById('result-status').textContent.includes('cancelled') && document.querySelector('.finding-card')`);
   if (rendererErrors.length) throw new Error(`Renderer errors: ${rendererErrors.join('; ')}`);
   const result = {checks, rendererErrors, theme, desktop, compact, small, savedCount:saved.length, exportCount:exportedReports.length};
   await fs.writeFile(path.join(output, 'qa-result.json'), JSON.stringify(result, null, 2));

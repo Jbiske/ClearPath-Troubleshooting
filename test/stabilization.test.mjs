@@ -42,7 +42,8 @@ test('package, lock, paths and resource allowlist agree for both collectors', as
     to:path.relative(resources, bundled.directory), filter:[...COLLECTOR_FILES]
   }]);
   assert.ok(COLLECTOR_FILES.every(name => !/test/i.test(name)));
-  for (const key of ['health','investigation','performance']) {
+  assert.equal(COLLECTOR_FILES.some(file=>file.endsWith('.ps1')),false);
+  for (const key of ['investigation','performance']) {
     assert.equal(path.dirname(bundled[key]), bundled.directory);
     assert.equal(path.basename(bundled[key]), path.basename(dev[key]));
   }

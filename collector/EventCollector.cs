@@ -36,14 +36,22 @@ internal static class EventCollector
         ],
         "system" => [
             new(moduleId, "System warnings and failures", "System", [], [], [1, 2, 3]),
-            new(moduleId, "Setup warnings and failures", "Setup", [], [], [1, 2, 3])
+            new(moduleId, "Setup warnings and failures", "Setup", [], [], [1, 2, 3]),
+            new(moduleId, "Service history", "System", ["Service Control Manager"], [7000, 7001, 7009, 7011, 7022, 7023, 7024, 7031, 7032, 7034, 7036, 7040, 7045], []),
+            new(moduleId, "Restart history", "System", ["User32", "EventLog", "Microsoft-Windows-Kernel-General", "Microsoft-Windows-Kernel-Power"], [12, 13, 41, 1074, 6005, 6006, 6008], []),
+            new(moduleId, "Servicing outcomes", "Setup", ["Microsoft-Windows-Servicing"], [1, 2, 3, 4], []),
+            new(moduleId, "Device installation", "Microsoft-Windows-Kernel-PnP/Configuration", ["Microsoft-Windows-Kernel-PnP"], [400, 403, 410, 411, 412, 420, 430, 442], [])
         ],
         _ => throw new ArgumentException("Choose a supported collector module.")
     };
 
     internal static void Collect(string moduleId, DateTimeOffset start, DateTimeOffset end, CollectorResult result)
     {
-        foreach (var source in SourcesFor(moduleId)) CollectSource(source, start, end, result);
+        var sources = SourcesFor(moduleId);
+        // Cap each source at its original budget and reserve at least 15 s for
+        // startup and serialization before the 75 s process guard.
+        var budget = TimeSpan.FromSeconds(Math.Min(SourceBudget.TotalSeconds, 60 / sources.Count));
+        foreach (var source in sources) CollectSource(source, start, end, result, budget);
     }
 
     internal static bool NeedsManagedProviderFilter(EventSource source) => source.Providers.Any(provider => provider.EndsWith('*'));
@@ -74,7 +82,7 @@ internal static class EventCollector
         throw new ArgumentException("The configured provider cannot be represented safely in an event query.");
     }
 
-    private static void CollectSource(EventSource source, DateTimeOffset start, DateTimeOffset end, CollectorResult result)
+    private static void CollectSource(EventSource source, DateTimeOffset start, DateTimeOffset end, CollectorResult result, TimeSpan budget)
     {
         var coverage = new CoverageEntry
         {
@@ -92,14 +100,14 @@ internal static class EventCollector
             using var reader = new EventLogReader(query);
             while (matchingRecords < EventLimit)
             {
-                var remaining = SourceBudget - elapsed.Elapsed;
-                if (remaining <= TimeSpan.Zero) throw new TimeoutException("The event source exceeded its 15-second collection budget. Matching events may be missing.");
+                var remaining = budget - elapsed.Elapsed;
+                if (remaining <= TimeSpan.Zero) throw new TimeoutException($"The event source exceeded its {budget.TotalSeconds}-second collection budget. Matching events may be missing.");
                 // EvtNext must not outlive the source budget or receive a truncated
                 // zero-millisecond timeout when less than a millisecond remains.
                 using var record = reader.ReadEvent(remaining < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : remaining);
                 if (record is null)
                 {
-                    if (elapsed.Elapsed >= SourceBudget) throw new TimeoutException("The event source reached its 15-second collection budget before completing. Matching events may be missing.");
+                    if (elapsed.Elapsed >= budget) throw new TimeoutException($"The event source reached its {budget.TotalSeconds}-second collection budget before completing. Matching events may be missing.");
                     break;
                 }
                 // A broad wildcard query can contain any number of unrelated events.

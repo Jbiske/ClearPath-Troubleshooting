@@ -1,18 +1,19 @@
 .performance-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; flex-wrap: wrap; }
 .performance-heading .page-heading { max-width: 600px; }
 .performance-toolbar { display: flex; gap: 8px; flex-wrap: wrap; padding: 9px 0 22px; }
-.performance-empty { text-align: center; padding: 48px 26px; border: 1px dashed var(--line); border-radius: 12px; background: var(--surface); }
+.performance-empty { text-align: center; padding: 48px 26px; border: 1px dashed var(--line); border-radius: var(--radius); background: var(--surface); }
 .performance-empty .empty-symbol { margin-bottom: 20px; }
 .performance-empty p { max-width: 480px; margin: auto; color: var(--muted); }
-.performance-summary { padding: 23px; margin: 12px 0 22px; border: 1px solid var(--line); border-left: 3px solid var(--primary-line); border-radius: 11px; background: var(--surface); }
-.performance-summary h2 { font-size: 20px; margin: 10px 0; line-height: 1.5; }
+.performance-summary { padding: 14px 18px; margin: 0 0 16px; border: 1px solid var(--line); border-left: 3px solid var(--primary-line); border-radius: var(--radius); background: var(--surface); }
+.performance-summary h2 { font-size: 16px; margin: 5px 0; line-height: 1.5; }
 .performance-summary p { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-.performance-cards { display: grid; gap: 15px; }
+.performance-cards { display: grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr)); gap: 15px; margin-top:16px; }
+.performance-other { grid-column:1/-1; }
 .performance-other > summary { padding: 16px 2px; font-size: 14px; }
 .performance-other > .performance-cards { margin: 8px 0 20px; }
 .performance-processes { margin: 12px 0; }
 .performance-processes > summary { font-size: 12px; }
-.performance-card { padding: 22px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.performance-card { padding: 22px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .performance-card.status-investigate { border-left: 3px solid var(--warning); }
 .performance-card-heading { display: flex; align-items: flex-start; gap: 12px; }
 .performance-card-heading > div { flex: 1; min-width: 0; }
