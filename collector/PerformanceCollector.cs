@@ -15,19 +15,75 @@ namespace EventTrail.Native {
         [StructLayout(LayoutKind.Sequential)] private struct MemoryStatus {
             public uint length,load; public ulong total,available,pageTotal,pageAvailable,virtualTotal,virtualAvailable,extended;
         }
-        [DllImport("kernel32.dll")] private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+        [StructLayout(LayoutKind.Sequential)] private struct PerformanceInfo {
+            public uint size;
+            public UIntPtr commitTotal,commitLimit,commitPeak,physicalTotal,physicalAvailable,systemCache,kernelTotal,kernelPaged,kernelNonpaged,pageSize;
+            public uint handleCount,processCount,threadCount;
+        }
+        [DllImport("kernel32.dll",SetLastError=true)] private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+        [DllImport("kernel32.dll",SetLastError=true)] private static extern bool K32GetPerformanceInfo(out PerformanceInfo info,uint cb);
         [DllImport("kernel32.dll")] private static extern ulong GetTickCount64();
         [DllImport("kernel32.dll")] private static extern ushort GetActiveProcessorGroupCount();
         [DllImport("kernel32.dll")] private static extern uint GetActiveProcessorCount(ushort group);
-        [DllImport("kernel32.dll")] private static extern bool GetSystemTimes(out long idle,out long kernel,out long user);
+        [DllImport("kernel32.dll",SetLastError=true)] private static extern bool GetSystemTimes(out long idle,out long kernel,out long user);
+        internal static int SampleCount(string preset) {
+            switch(preset) {
+                case "quick": return 5;
+                case "standard": return 30;
+                case "extended": return 60;
+                default: throw new ArgumentException("Choose a supported sampling preset.");
+            }
+        }
+        private static void AddError(List<string> errors,string message) {
+            if(errors.Count<8 && !errors.Contains(message)) errors.Add(message);
+        }
+        private static string LastError() {
+            return Program.Error(new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+        }
+        private static Dictionary<string,object> ReadMemory(string at,double? pages,List<string> errors) {
+            ulong? total=null,available=null,committed=null,limit=null;
+            var memory=new MemoryStatus {length=(uint)Marshal.SizeOf(typeof(MemoryStatus))};
+            if(!GlobalMemoryStatusEx(ref memory)) AddError(errors,"Physical memory: "+LastError());
+            else if(memory.total>0 && memory.available<=memory.total) {
+                total=memory.total; available=memory.available;
+            } else AddError(errors,"Windows returned an invalid physical memory reading.");
+            // PERFORMANCE_INFORMATION returns machine-wide commit in pages.
+            if(!K32GetPerformanceInfo(out var info,(uint)Marshal.SizeOf(typeof(PerformanceInfo)))) AddError(errors,"System commit: "+LastError());
+            else {
+                ulong size=info.pageSize.ToUInt64(),used=info.commitTotal.ToUInt64(),max=info.commitLimit.ToUInt64();
+                if(size>0 && max>0 && used<=max && max<=UInt64.MaxValue/size) {
+                    committed=used*size; limit=max*size;
+                } else AddError(errors,"Windows returned an invalid commit reading.");
+            }
+            return Program.Obj("at",at,"totalBytes",total,"availableBytes",available,"committedBytes",committed,
+                "commitLimitBytes",limit,"pagesPerSecond",pages);
+        }
         private sealed class ProcessReading { public int pid; public string name; public long cpu,start,working; }
         internal static double? CpuPercent(long idle,long total) { return total>0 && idle>=0 && idle<=total ? (double?)(100.0*(total-idle)/total) : null; }
         internal static double? ProcessPercent(long cpuTicks,double elapsedMilliseconds,int processors) { return cpuTicks>=0 && elapsedMilliseconds>0 && processors>0 ? (double?)Math.Min(100,100.0*cpuTicks/TimeSpan.TicksPerMillisecond/elapsedMilliseconds/processors) : null; }
-        private static List<ProcessReading> Processes(ref int skipped) {
+        private const int ProcessLimit=1024;
+        private static List<ProcessReading> Processes(CancellationToken token,ref int skipped,ref bool capped,List<string> errors) {
             var values=new List<ProcessReading>();
-            foreach(var process in Process.GetProcesses()) using(process) {
-                try { if(process.Id==0) continue; values.Add(new ProcessReading {pid=process.Id,name=process.ProcessName,cpu=process.TotalProcessorTime.Ticks,start=process.StartTime.ToUniversalTime().Ticks,working=process.WorkingSet64}); }
-                catch { skipped++; }
+            if(token.IsCancellationRequested) return values;
+            Process[] processes;
+            try { processes=Process.GetProcesses(); }
+            catch(Exception ex) { AddError(errors,Program.Error(ex)); return values; }
+            capped|=processes.Length>ProcessLimit;
+            try {
+                foreach(var process in processes.Take(ProcessLimit)) {
+                    if(token.IsCancellationRequested) break;
+                    try {
+                        if(process.Id==0) continue;
+                        values.Add(new ProcessReading {pid=process.Id,name=process.ProcessName,cpu=process.TotalProcessorTime.Ticks,
+                            start=process.StartTime.ToUniversalTime().Ticks,working=process.WorkingSet64});
+                    } catch(Exception ex) {
+                        skipped++;
+                        if(ex is System.ComponentModel.Win32Exception {NativeErrorCode:5 or 1314} || ex is UnauthorizedAccessException)
+                            AddError(errors,Program.Error(ex));
+                    }
+                }
+            } finally {
+                foreach(var process in processes) process.Dispose();
             }
             return values;
         }
@@ -39,10 +95,15 @@ namespace EventTrail.Native {
         }
         private static double? Value(PerformanceCounter counter,List<string> errors) {
             if(counter==null) return null;
-            try { double value=counter.NextValue(); return Double.IsNaN(value) || Double.IsInfinity(value) || value<0 ? null : (double?)value; }
+            try {
+                double value=counter.NextValue();
+                if(!Double.IsNaN(value) && !Double.IsInfinity(value) && value>=0) return value;
+                AddError(errors,counter.CounterName+": invalid measurement.");
+                return null;
+            }
             catch(Exception ex) {
                 string message=counter.CounterName + ": " + Program.Error(ex);
-                if(!errors.Contains(message)) errors.Add(message);
+                AddError(errors,message);
                 return null;
             }
         }
@@ -57,37 +118,72 @@ namespace EventTrail.Native {
             } catch(Exception ex) when(errors!=null && result.Count>0) { errors.Add(Program.Error(ex)); }
             return result;
         }
-        internal static object Collect(CancellationToken token) {
-            var result=Program.Obj("schemaVersion",1,"startedAt",Program.Now(),"sampleIntervalMs",1000,"requestedSamples",4);
-            Program.Progress("Sampling processor, memory and system drive activity");
+        internal static object Collect(CancellationToken token,string preset) {
+            int requested=SampleCount(preset);
+            var result=Program.Obj("schemaVersion",1,"startedAt",Program.Now(),"sampleIntervalMs",1000,"requestedSamples",requested,"preset",preset);
+            Program.Progress("Preparing processor, memory and system drive counters");
             string systemDrive=Path.GetPathRoot(Environment.SystemDirectory).TrimEnd('\\');
-            int logicalProcessors=Math.Max(1,(int)GetActiveProcessorCount(0xffff)); bool singleGroup=GetActiveProcessorGroupCount()==1;
-            int skippedProcesses=0; var beforeProcesses=Processes(ref skippedProcesses); var clock=Stopwatch.StartNew();
-            long idle0,kernel0,user0; bool cpuAvailable=GetSystemTimes(out idle0,out kernel0,out user0);
-            var cpuSamples=new List<object>(); var diskSamples=new List<object>(); var pagingSamples=new List<double>();
-            var diskErrors=new List<string>(); var pagingErrors=new List<string>();
+            int logicalProcessors=Math.Max(1,(int)GetActiveProcessorCount(0xffff));
+            bool singleGroup=GetActiveProcessorGroupCount()==1;
+            var cpuSamples=new List<object>();
+            var memorySamples=new List<Dictionary<string,object>>();
+            var diskSamples=new List<object>();
+            var pagingSamples=new List<double>();
+            var cpuErrors=new List<string>(); var memoryErrors=new List<string>();
+            var diskErrors=new List<string>(); var pagingErrors=new List<string>(); var processErrors=new List<string>();
+            int skippedProcesses=0,validCpu=0;
+            bool capped=false;
+            var beforeProcesses=Processes(token,ref skippedProcesses,ref capped,processErrors);
+            var processClock=Stopwatch.StartNew();
+            if(!singleGroup) AddError(cpuErrors,"Total CPU is unavailable on multiple processor groups. Per-group readings would understate machine load.");
             using(var idle=Counter("LogicalDisk","% Idle Time",systemDrive,diskErrors))
             using(var queue=Counter("LogicalDisk","Avg. Disk Queue Length",systemDrive,diskErrors))
             using(var paging=Counter("Memory","Pages/sec","",pagingErrors)) {
-                for(int index=0;index<4;index++) {
+                bool cpuAvailable=GetSystemTimes(out long idle0,out long kernel0,out long user0);
+                if(!cpuAvailable) AddError(cpuErrors,LastError());
+                var clock=Stopwatch.StartNew();
+                for(int index=0;index<requested;index++) {
+                    Program.Progress("Sampling resources ("+(index+1)+" of "+requested+" seconds)");
                     if(token.WaitHandle.WaitOne(1000)) break;
-                    long i,k,u; bool ok=GetSystemTimes(out i,out k,out u);
-                    double? cpu=cpuAvailable && ok ? CpuPercent(i-idle0,(k-kernel0)+(u-user0)) : null;
-                    if(cpu.HasValue) cpuSamples.Add(Program.Obj("at",Program.Now(),"percent",Math.Round(cpu.Value,2)));
+                    string at=Program.Now();
+                    bool ok=GetSystemTimes(out long i,out long k,out long u);
+                    if(!ok) AddError(cpuErrors,LastError());
+                    double? cpu=singleGroup && cpuAvailable && ok ? CpuPercent(i-idle0,(k-kernel0)+(u-user0)) : null;
+                    if(cpu.HasValue) validCpu++;
+                    else if(singleGroup && cpuAvailable && ok) AddError(cpuErrors,"Invalid system CPU interval.");
+                    cpuSamples.Add(Program.Obj("at",at,"percent",cpu.HasValue ? (double?)Math.Round(cpu.Value,2) : null));
                     cpuAvailable=ok; idle0=i; kernel0=k; user0=u;
                     double? diskIdle=Value(idle,diskErrors), diskQueue=Value(queue,diskErrors), pages=Value(paging,pagingErrors);
-                    if(diskIdle.HasValue && diskIdle<=100) diskSamples.Add(Program.Obj("at",Program.Now(),"busyPercent",Math.Round(100-diskIdle.Value,2),"queueLength",diskQueue));
+                    if(diskIdle>100) AddError(diskErrors,"Invalid disk idle time.");
+                    double? busy=diskIdle<=100 ? (double?)Math.Round(100-diskIdle.Value,2) : null;
+                    diskSamples.Add(Program.Obj("at",at,"busyPercent",busy,"queueLength",diskQueue));
                     if(pages.HasValue) pagingSamples.Add(pages.Value);
+                    memorySamples.Add(ReadMemory(at,pages,memoryErrors));
                 }
+                result["sampledMs"]=clock.ElapsedMilliseconds;
             }
-            var afterProcesses=Processes(ref skippedProcesses); double elapsed=clock.Elapsed.TotalMilliseconds;
+            var afterProcesses=Processes(token,ref skippedProcesses,ref capped,processErrors);
+            double elapsed=processClock.Elapsed.TotalMilliseconds;
             var old=beforeProcesses.ToDictionary(p=>p.pid);
-            var topCpu=afterProcesses.Where(p=>old.ContainsKey(p.pid) && old[p.pid].start==p.start && p.cpu>=old[p.pid].cpu).Select(p=>Program.Obj("name",p.name,"pid",p.pid,"percent",Math.Round(ProcessPercent(p.cpu-old[p.pid].cpu,elapsed,logicalProcessors).Value,2))).OrderByDescending(p=>(double)p["percent"]).Take(5).ToArray();
+            // Matching creation time excludes PID reuse between these two snapshots.
+            var matched=afterProcesses.Where(p=>old.ContainsKey(p.pid) && old[p.pid].start==p.start && p.cpu>=old[p.pid].cpu).ToArray();
+            double Percent(ProcessReading process) => Math.Round(ProcessPercent(process.cpu-old[process.pid].cpu,elapsed,logicalProcessors).Value,2);
+            var topCpu=matched.OrderByDescending(Percent).Take(5).Select(p=>Program.Obj("name",p.name,"pid",p.pid,"percent",Percent(p))).ToArray();
             var topMemory=afterProcesses.OrderByDescending(p=>p.working).Take(5).Select(p=>Program.Obj("name",p.name,"pid",p.pid,"workingSetBytes",p.working)).ToArray();
-            result["cpu"]=Program.Obj("available",singleGroup && cpuSamples.Count>=3,"samples",singleGroup ? cpuSamples : new List<object>(),"topProcesses",topCpu,"skippedProcesses",skippedProcesses,"elapsedMs",Math.Round(elapsed),"logicalProcessors",logicalProcessors,"error",singleGroup ? null : "Total CPU is unavailable on multiple processor groups; per-group counters are not presented as a machine total.","source","GetSystemTimes for single-group systems and process CPU-time deltas normalized across active logical processors");
-            var memory=new MemoryStatus(); memory.length=(uint)Marshal.SizeOf(memory);
-            result["memory"]=GlobalMemoryStatusEx(ref memory) ? Program.Obj("available",true,"totalBytes",memory.total,"availableBytes",memory.available,"topProcesses",topMemory,"pagesPerSecond",pagingSamples.Count>0 ? (double?)pagingSamples.Average() : null,"pagingSampleCount",pagingSamples.Count,"source","GlobalMemoryStatusEx; working sets are not private allocations; Memory Pages/sec when supported") : Program.Obj("available",false,"error","Windows memory counters are unavailable.");
-            ((Dictionary<string,object>)result["memory"])["pagingErrors"]=pagingErrors;
+            var changes=matched.OrderByDescending(p=>Math.Abs(p.working-old[p.pid].working)).Take(5)
+                .Select(p=>Program.Obj("name",p.name,"pid",p.pid,"beforeBytes",old[p.pid].working,"afterBytes",p.working,
+                    "deltaBytes",p.working-old[p.pid].working,"percent",Percent(p))).ToArray();
+            result["cpu"]=Program.Obj("available",singleGroup && validCpu>=3,"samples",cpuSamples,"topProcesses",topCpu,
+                "skippedProcesses",skippedProcesses,"matchedProcesses",matched.Length,"processCapped",capped,"processErrors",processErrors,
+                "elapsedMs",Math.Round(elapsed),"logicalProcessors",logicalProcessors,"errors",cpuErrors,"error",cpuErrors.FirstOrDefault(),
+                "source","GetSystemTimes on single-group systems. Process CPU-time deltas are normalized across active logical processors.");
+            var latest=memorySamples.LastOrDefault();
+            result["memory"]=Program.Obj("available",latest?["totalBytes"]!=null,"totalBytes",latest?["totalBytes"],
+                "availableBytes",latest?["availableBytes"],"committedBytes",latest?["committedBytes"],"commitLimitBytes",latest?["commitLimitBytes"],
+                "samples",memorySamples,"topProcesses",topMemory,"processChanges",changes,
+                "pagesPerSecond",pagingSamples.Count>0 ? (double?)pagingSamples.Average() : null,"pagingSampleCount",pagingSamples.Count,
+                "errors",memoryErrors,"pagingErrors",pagingErrors,
+                "source","GlobalMemoryStatusEx, K32GetPerformanceInfo and Memory Pages/sec. Working sets can include shared pages.");
             var storage=(Dictionary<string,object>)Read(delegate { var drive=new DriveInfo(systemDrive); return Program.Obj("available",true,"drive",systemDrive,"totalBytes",drive.TotalSize,"freeBytes",drive.AvailableFreeSpace,"source","DriveInfo capacity; LogicalDisk idle-time and queue counters when available"); });
             storage["activitySamples"]=diskSamples;
             storage["activityErrors"]=diskErrors;
@@ -96,14 +192,18 @@ namespace EventTrail.Native {
             if(!token.IsCancellationRequested) {
                 Program.Progress("Checking restart indicators and startup entries");
                 result["restart"]=Read(Restart);
-                result["startup"]=Read(Startup);
+                if(!token.IsCancellationRequested) result["startup"]=Read(Startup);
+            }
+            if(!token.IsCancellationRequested) {
                 Program.Progress("Reading supported storage health and recent update outcomes");
                 result["health"]=Read(delegate {
                     var errors=new List<string>();
                     var disks=Query("root\\Microsoft\\Windows\\Storage","SELECT FriendlyName, HealthStatus, OperationalStatus FROM MSFT_PhysicalDisk",errors);
                     return Program.Obj("available",true,"disks",disks,"capped",disks.Count==64,"errors",errors,"source","Windows MSFT_PhysicalDisk; no inferred SMART percentage");
                 });
-                result["updates"]=Read(Updates);
+                if(!token.IsCancellationRequested) result["updates"]=Read(Updates);
+            }
+            if(!token.IsCancellationRequested) {
                 Program.Progress("Estimating eligible current-user temporary files");
                 var temp=(Dictionary<string,object>)Read(delegate { return SafeTemp.Preview(token); });
                 // A performance scan retains totals only. A fresh reviewed manifest is required to clean.
@@ -114,7 +214,7 @@ namespace EventTrail.Native {
             result["device"]=device;
             foreach(string key in new[]{"restart","startup","health","updates","temp"}) if(!result.ContainsKey(key)) result[key]=Program.Obj("available",false,"error","Collection cancelled before this source.");
             result["collectedAt"]=Program.Now(); result["cancelled"]=token.IsCancellationRequested;
-            result["conditions"]=new[]{"Short observation while EventTrail was collecting; includes collector overhead.","AC/battery state, workload, power plan and background tasks may differ between runs."};
+            result["conditions"]=new[]{"Bounded observation includes collector overhead. Sample times may vary with host load.","AC/battery state, workload, power plan and background tasks may differ between runs."};
             return result;
         }
         private static object Restart() {

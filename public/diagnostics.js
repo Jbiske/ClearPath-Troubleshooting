@@ -40,7 +40,7 @@ const markup = `
     <div class="diag-viewer">
       <div id="diagnostics-list" aria-label="Log entries"></div>
       <div id="diagnostics-selected" hidden>
-        <div class="diag-tools"><h3>Technical details</h3><button id="diagnostics-copy" class="text-button">Copy details</button></div>
+        <div class="diag-tools"><h3>Technical details</h3><button id="diagnostics-correlate" class="text-button">Show same operation</button><button id="diagnostics-copy" class="text-button">Copy details</button></div>
         <pre id="diagnostics-details" tabindex="0"></pre>
       </div>
     </div>
@@ -123,6 +123,8 @@ export function initDiagnostics({api,toast,onStatus}) {
   function select(index) {
     if (!entries[index]) return;
     for (const item of el('list').children) item.setAttribute('aria-pressed',String(Number(item.dataset.entry)===index));
+    el('correlate').disabled=!entries[index].operationId;
+    el('correlate').dataset.operation=entries[index].operationId || '';
     el('details').textContent = JSON.stringify(entries[index],null,2);
     el('selected').hidden = false;
   }
@@ -180,6 +182,11 @@ export function initDiagnostics({api,toast,onStatus}) {
     catch (error) { notify(error); el('cancel').disabled = false; }
   };
   el('summary').onclick = ()=>copy(statusSummary(snapshot));
+  el('correlate').onclick = ()=>{
+    const filters=el('filters');
+    for(const item of filters.elements)if(item.name)item.value=item.name==='operationId'?el('correlate').dataset.operation:'';
+    readLogs();
+  };
   el('copy').onclick = ()=>copy(el('details').textContent);
   el('list').onclick = event=>{
     const button = event.target.closest('[data-entry]');
@@ -202,7 +209,7 @@ export function initDiagnostics({api,toast,onStatus}) {
     finally { el('support').disabled = false; }
   };
   el('close').onclick = ()=>el('preview').close();
-  el('preview').onclose = ()=>{ previewId = undefined; el('json').textContent = ''; };
+  el('preview').onclose = ()=>{ if(el('preview').open)return; previewId = undefined; el('json').textContent = ''; };
   el('export').onclick = async()=>{
     const id = previewId;
     el('preview').close();

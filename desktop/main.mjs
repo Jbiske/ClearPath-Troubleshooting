@@ -1,7 +1,9 @@
 import { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeTheme, clipboard } from 'electron';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import {readHistory,replaceText} from '../lib/private-storage.mjs';
+import {runGuidedCheck} from '../lib/guided-check.mjs';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { demo } from '../lib/demo.mjs';
@@ -51,11 +53,13 @@ function onLog(event) {
 const tracked = {
   'load-scans':'history','save-investigation':'history','clear-history':'history','open-investigation':'history',
   'performance-save':'history','performance-open':'history','performance-history':'history','performance-action':'remediation',
+  'guided-check':'investigation','performance-symptom':'performance',
   'investigate':'investigation','performance-scan':'performance','export':'export','support-export':'export',
   'preflight':'diagnostics','cancel':'ipc','performance-cancel':'ipc','cancel-preflight':'ipc'
 };
 function errorCode(channel,error) {
   if (error.code === 'INVALID_INPUT') return 'ET-IPC-VALIDATION-FAILED';
+  if (channel === 'guided-check') return 'ET-OPERATION-FAILED';
   if (channel === 'performance-scan' && error.code) return collectorCode(error.code);
   if (channel === 'performance-scan' && error instanceof SyntaxError) return 'ET-INVALID-OUTPUT';
   if (['save-investigation','performance-save','clear-history'].includes(channel)) return 'ET-HISTORY-WRITE-FAILED';
@@ -66,7 +70,8 @@ function errorCode(channel,error) {
   return 'ET-IPC-VALIDATION-FAILED';
 }
 function historyError(error,message) {
-  const reason = ['EPERM','EACCES'].includes(error.code) ? ' Windows denied access under the current account.' :
+  const reason = error.code==='UNSAFE_PATH'?' A linked or replaced storage location was refused.':
+    ['EPERM','EACCES'].includes(error.code) ? ' Windows denied access under the current account.' :
     error.code === 'ENOSPC' ? ' There is insufficient storage space.' : '';
   return Object.assign(new Error(message+reason),{code:error.code});
 }
@@ -88,6 +93,9 @@ function handle(channel, callback) {
             context.investigationId = value.id;
             logCoverage(value.collectionCoverage,onLog);
             outcome = value.status;
+          } else if (channel === 'guided-check') {
+            logCoverage(value.result?.coverage || [],onLog);
+            outcome = !value.result?'cancelled':({read:'completed',error:'failed',unavailable:'failed'})[value.result.status] || value.result.status;
           } else if (channel === 'performance-scan') {
             context.investigationId = value.id;
             const coverage = performanceCoverage(value);
@@ -149,7 +157,7 @@ async function start() {
     const result = await dialog.showSaveDialog(win,{title:'Save reviewed support bundle',defaultPath:path.join(app.getPath('documents'),'eventtrail-support.json'),
       filters:[{name:'Redacted EventTrail diagnostics',extensions:['json']}],properties:['showOverwriteConfirmation','createDirectory']});
     if (result.canceled || !result.filePath) return {saved:false};
-    try { await writeFile(result.filePath,text,'utf8'); return {saved:true}; }
+    try { await replaceText(result.filePath,text); return {saved:true}; }
     catch (error) { throw Object.assign(new Error('The support bundle could not be saved. Choose another folder.'),{code:error.code}); }
   });
   handle('copy-text',text=>{ clipboard.writeText(validateCopy(text)); return {copied:true}; });
@@ -167,7 +175,7 @@ async function start() {
     onProgress:stage=>{if(win && !win.webContents.isDestroyed())win.webContents.send('clearpath:performance-progress',stage);},
     loadHistory:async()=>{
       await performanceStorageQueue;
-      try { return JSON.parse(await readFile(performanceFile,'utf8')); }
+      try { return JSON.parse(await readHistory(performanceFile,8*1024*1024)); }
       catch (error) {
         if (error.code==='ENOENT') return [];
         throw historyError(error,'Saved performance checks could not be read. Existing data is preserved.');
@@ -176,8 +184,7 @@ async function start() {
     saveHistory:async next=>{
       const task=performanceStorageQueue.then(async()=>{
         await mkdir(path.dirname(performanceFile),{recursive:true});
-        await writeFile(`${performanceFile}.tmp`,JSON.stringify(next),'utf8');
-        await rename(`${performanceFile}.tmp`,performanceFile);
+        await replaceText(performanceFile,JSON.stringify(next));
       });
       performanceStorageQueue=task.catch(()=>{});
       try { await task; } catch (error) { throw historyError(error,'Performance history could not be saved.'); }
@@ -198,6 +205,10 @@ async function start() {
   });
   handle('performance-scan',request=>{if(scanController || preflightController)throw new Error('Wait for the current collection to finish.');return performanceService.scan(request);});
   handle('performance-action',request=>{if(scanController || preflightController)throw new Error('Wait for the current collection to finish.');return performanceService.action(request);});
+  handle('performance-symptom',request=>{
+    if(scanController || preflightController)throw new Error('Wait for the current collection to finish.');
+    return performanceService.recordSymptom(request);
+  });
   handle('performance-cancel',()=>performanceService.cancel());
   handle('performance-history',()=>performanceService.history());
   handle('performance-save',id=>performanceService.save(id));
@@ -205,10 +216,10 @@ async function start() {
   async function loadHistory() {
     await storageQueue;
     if (historyLoaded) return savedSessions;
-    try { savedSessions=JSON.parse(await readFile(scanFile,'utf8')); }
+    try { savedSessions=JSON.parse(await readHistory(scanFile)); }
     catch(error) {
       if (error.code!=='ENOENT') throw historyError(error,'Saved investigations could not be read. Existing data has been preserved.');
-      try { const legacy=JSON.parse(await readFile(path.join(app.getPath('userData'),'saved-scans.json'),'utf8'));validateSavedScans(legacy);savedSessions=legacy.map(migrateLegacyReport); }
+      try { const legacy=JSON.parse(await readHistory(path.join(app.getPath('userData'),'saved-scans.json')));validateSavedScans(legacy);savedSessions=legacy.map(migrateLegacyReport); }
       catch(legacyError) { if(legacyError.code!=='ENOENT') throw historyError(legacyError,'Legacy scans could not be read. Existing data has been preserved.');savedSessions=[]; }
     }
     validateSavedScans(savedSessions);
@@ -217,7 +228,7 @@ async function start() {
   }
   function storeHistory(next) {
     const json=validateSavedScans(next);
-    const task=storageQueue.then(async()=>{await mkdir(path.dirname(scanFile),{recursive:true});await writeFile(`${scanFile}.tmp`,json,'utf8');await rename(`${scanFile}.tmp`,scanFile);savedSessions=next;return next;});
+    const task=storageQueue.then(async()=>{await mkdir(path.dirname(scanFile),{recursive:true});await replaceText(scanFile,json);savedSessions=next;return next;});
     storageQueue=task.catch(()=>{});
     return task.catch(error=>{throw historyError(error,'Investigation history could not be saved.');});
   }
@@ -256,9 +267,28 @@ async function start() {
     }
     finally { scanController = undefined; }
   });
+  handle('guided-check',async request=>{
+    if(scanController || performanceService.busy || preflightController)throw new Error('A diagnostic operation is already running.');
+    const session=sessions.get(request?.sessionId);
+    const context=scope.getStore();
+    context.investigationId=session?.id;
+    scanController=new AbortController();
+    try {
+      return await runGuidedCheck(session,request,{collectors,version,operationId:context.operationId,signal:scanController.signal,onLog,
+        onProgress:stage=>{if(win && !win.webContents.isDestroyed())win.webContents.send('clearpath:check-progress',stage);},
+        confirm:async(check,input)=>{
+          const target=input.host+(input.port?':'+input.port:'');
+          const response=await dialog.showMessageBox(win,{type:'question',title:'Confirm an active network check',
+            message:check.name+' · '+target,detail:check.description+' '+check.limits+
+              ' Only test an authorized destination. Windows may send a hostname to your configured resolver. Network activity may be logged.',
+            buttons:['Cancel','Run check'],defaultId:0,cancelId:0,noLink:true});
+          return response.response===1;
+        }});
+    } finally {scanController=undefined;}
+  });
   handle('cancel',()=>{if(!scanController)return {accepted:false};scanController.abort();return {accepted:true};});
   handle('load-scans',loadHistory);
-  handle('open-investigation',async id=>{const saved=(await loadHistory()).find(s=>s.id===id);if(!saved)throw new Error('Saved investigation not found.');return remember(structuredClone(saved));});
+  handle('open-investigation',async id=>{const saved=(await loadHistory()).find(s=>s.id===id);if(scanController)throw new Error('Wait for collection to finish.');if(!saved)throw new Error('Saved investigation not found.');return remember(structuredClone(saved));});
   handle('save-investigation',async id=>{const session=sessions.get(id);if(!session)throw new Error('Investigation not found.');await loadHistory();return storeHistory([structuredClone(session),...savedSessions.filter(s=>s.id!==id)].slice(0,10));});
   handle('clear-history',async()=>{await loadHistory();return storeHistory([]);});
   handle('note',action=>{if(scanController)throw new Error('Wait for collection to finish before recording notes.');const session=sessions.get(action?.sessionId);if(!session)throw new Error('Investigation not found.');return recordAction(session,action);});
@@ -266,7 +296,7 @@ async function start() {
     const {name,text} = validateExport(payload);
     const result = await dialog.showSaveDialog(win,{title:'Export diagnostic report',defaultPath:path.join(app.getPath('documents'),name),filters:[{name:'Markdown report',extensions:['md']}],properties:['showOverwriteConfirmation','createDirectory']});
     if (result.canceled || !result.filePath) return {saved:false};
-    try { await writeFile(result.filePath,text,'utf8'); return {saved:true}; }
+    try { await replaceText(result.filePath,text); return {saved:true}; }
     catch (error) { throw Object.assign(new Error('The report could not be written to this location. Try another folder.'),{code:error.code}); }
   });
   handle('reference', async url => { if (!allowedReference(url)) throw new Error('Only Microsoft troubleshooting references can be opened.'); await shell.openExternal(url); });

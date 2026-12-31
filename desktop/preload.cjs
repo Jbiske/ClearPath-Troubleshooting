@@ -19,6 +19,14 @@ contextBridge.exposeInMainWorld('clearpath', Object.freeze({
   getPlan: request => ipcRenderer.invoke('clearpath:plan', request),
   getDemo: request => ipcRenderer.invoke('clearpath:demo', request),
   investigate: request => ipcRenderer.invoke('clearpath:investigate', request),
+  runCheck: request => ipcRenderer.invoke('clearpath:guided-check',request),
+  recordPerformanceSymptom: request => ipcRenderer.invoke('clearpath:performance-symptom',request),
+  onCheckProgress: callback => {
+    if(typeof callback!=='function')throw new TypeError('Progress listener must be a function.');
+    const listener=(_event,stage)=>callback(stage);
+    ipcRenderer.on('clearpath:check-progress',listener);
+    return ()=>ipcRenderer.removeListener('clearpath:check-progress',listener);
+  },
   cancel: () => ipcRenderer.invoke('clearpath:cancel'),
   scanPerformance: request => ipcRenderer.invoke('clearpath:performance-scan',request),
   cancelPerformance: () => ipcRenderer.invoke('clearpath:performance-cancel'),

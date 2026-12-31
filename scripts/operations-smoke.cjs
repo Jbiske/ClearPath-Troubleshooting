@@ -34,7 +34,7 @@ function launch() {
     const text = fs.readdirSync(logs).filter(file=>file.endsWith('.jsonl')).map(file=>fs.readFileSync(path.join(logs,file),'utf8')).join('');
     for (const code of ['ET-STARTUP','ET-SHUTDOWN','ET-IPC-VALIDATION-FAILED','ET-RENDERER-ERROR']) assert.ok(text.includes(code),code);
     assert.doesNotMatch(text,/fixture-private|username|deviceName|Users\\/i);
-    assert.equal(fs.existsSync(path.join(profile,'investigations.json')),false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(profile,'investigations.json'),'utf8')),[]);
     assert.equal(fs.existsSync(path.join(profile,'performance.json')),false);
     console.log(JSON.stringify({...report,shutdownLogged:true}));
   } finally {
@@ -87,6 +87,16 @@ async function desktop() {
         const {entries} = await invoke("return api.getLogs({component:'renderer',level:'error',code:'ET-RENDERER-ERROR'})");
         assert.ok(entries.length>0);
         const report = {version:initial.version,privilege:initial.privilege,helpers:2,ipc:true,live};
+        const fixture = await invoke(`
+          const sample=await api.getDemo({mode:'general',hours:24,problemDescription:''});
+          await api.note({sessionId:sample.id,type:'note',text:'fixture-private'});
+          await api.saveInvestigation(sample.id);
+          const reopened=await api.openInvestigation(sample.id);
+          await api.clearHistory();
+          return reopened.caseNotes.length;
+        `);
+        assert.equal(fixture,1);
+        report.sampleHistory=true;
         if (live) {
           const cancelled = await invoke(`
             const result = api.runPreflight().then(()=>false,error=>/cancelled/i.test(error.message));
@@ -101,11 +111,26 @@ async function desktop() {
           const scan = await invoke(`
             const result = await api.investigate({mode:'targeted',profileId:'slow',hours:1,problemDescription:'Slow computer'});
             const updated = await api.note({sessionId:result.id,type:'verification',text:'fixture-private'});
-            return {state:result.status,sources:result.collectionCoverage.length,notes:updated.caseNotes.length,
+            const request={version:1,sessionId:result.id,checkId:'system.storage',input:{}};
+            const invalid=await api.runCheck({...request,input:{path:'fixture-private'}}).then(()=>false,()=>true);
+            const task=api.runCheck(request);
+            const locked=await api.scanPerformance({preset:'quick'}).then(()=>false,()=>true);
+            const {result:check}=await task;
+            const cancelledRun=api.runCheck({...request,checkId:'performance.sample',input:{preset:'extended'}});
+            const stopped=await api.cancel();
+            const cancelledCheck=(await cancelledRun).result;
+            return {invalid,locked,guided:check.status,checked:check.coverage.length,
+              stopped:stopped.accepted && cancelledCheck.status==='cancelled',
+              state:result.status,sources:result.collectionCoverage.length,notes:updated.caseNotes.length,
               readings:result.performance?.diagnostics.length,profile:result.profileId};
           `);
           assert.equal(scan.profile,'slow');
           assert.equal(scan.notes,1);
+          assert.equal(scan.invalid,true);
+          assert.equal(scan.locked,true);
+          assert.equal(scan.stopped,true);
+          assert.equal(scan.checked,3);
+          assert.ok(['read','partial','unavailable'].includes(scan.guided),JSON.stringify(scan));
           assert.ok(scan.readings>0 && scan.sources>=scan.readings);
           assert.ok(['completed','partial'].includes(scan.state));
           report.liveCase=scan;

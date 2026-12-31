@@ -26,7 +26,7 @@
       <span class="local-label"><span data-icon="shield"></span><span id="privilege">Checking privileges</span></span></div>
   </aside>
   <div class="app-shell">
-    <header class="topbar"><div class="page-context"><span id="page-icon" data-icon="grid"></span>Diagnostic Workbench<span class="separator">/</span><strong id="page-name">Overview</strong></div><span id="sample-flag" hidden>Sample data</span><span class="private-pill"><span data-icon="lock"></span>Local only</span><button id="how-button" class="icon-button" aria-label="How it works" title="How it works"><span data-icon="help"></span></button></header>
+    <header class="topbar"><div class="page-context"><span id="page-icon" data-icon="grid"></span>Diagnostic Workbench<span class="separator">/</span><strong id="page-name">Overview</strong></div><span id="sample-flag" hidden>Sample data</span><span class="private-pill"><span data-icon="lock"></span>Local storage</span><button id="how-button" class="icon-button" aria-label="How it works" title="How it works"><span data-icon="help"></span></button></header>
     <main>
       <div id="notice" class="notice" role="status" hidden></div>
       <section id="overview-view">
@@ -74,9 +74,10 @@
             <div class="panel" id="case-log"></div>
           </section>
           <section id="result-overview" role="tabpanel" aria-labelledby="tab-overview">
+            <section class="panel" id="guided" aria-label="Guided troubleshooting"></section>
             <div class="finding-filters"><label class="sr-only" for="category">Category</label><select id="category"><option value="all">All sources</option><option value="applications">Applications</option><option value="windows-update">Windows Update</option><option value="networking">Networking</option><option value="system">System</option></select><input id="finding-search" type="search" aria-label="Search findings" placeholder="Search findings"><label><input id="show-context" type="checkbox">Include background events</label></div><div class="investigation-grid"><div class="panel"><h2 class="panel-heading">Findings</h2><div id="findings" class="finding-list"></div></div><div class="panel" id="linked-evidence"></div><div class="panel" id="finding-guide"></div></div><div id="profile-readings"></div>
           </section>
-          <section id="result-timeline" role="tabpanel" aria-labelledby="tab-timeline" hidden><div class="timeline-toolbar"><div><h2>What happened, in order</h2><p class="muted">Events close in time can be related. Timing alone doesn’t establish a cause.</p></div><label><input id="timeline-context" type="checkbox">Include background events</label></div><div id="timeline-list" class="timeline-list"></div><button id="more-timeline" class="button secondary" hidden>Show more events</button></section>
+          <section id="result-timeline" role="tabpanel" aria-labelledby="tab-timeline" hidden><div class="timeline-toolbar"><div><h2>What happened, in order</h2><p class="muted">Windows events and EventTrail activity use local time. Events close in time can be related. Timing alone doesn’t establish a cause.</p></div><label><input id="timeline-context" type="checkbox">Include background events</label></div><div id="timeline-list" class="timeline-list"></div><button id="more-timeline" class="button secondary" hidden>Show more events</button></section>
           <section id="result-changes" role="tabpanel" aria-labelledby="tab-changes" hidden><div id="comparison"></div></section>
           <details class="diagnostics"><summary>Collection details <span id="coverage-summary" class="muted"></span></summary><div class="diagnostics-grid"><section class="coverage-panel"><h2>Sources</h2><div id="sources"></div></section><section class="coverage-panel"><h2>Current configuration</h2><div id="snapshots"></div></section><section class="coverage-panel"><h2>Activity</h2><div id="activity"></div></section></div></details>
         </section>
@@ -114,7 +115,7 @@
           <div class="setting"><span>Operational logs<small>Review local application errors and preview a redacted support bundle.</small></span><button data-view="diagnostics" class="button secondary">Diagnostics</button></div>
         </div>
         <div class="panel"><h2 class="panel-heading"><span data-icon="info"></span>About EventTrail</h2>
-        <div class="setting"><span>Windows Diagnostics &amp; Troubleshooting<small>Diagnostic Workbench Update</small></span><span id="version">Desktop</span></div></div>
+        <div class="setting"><span>Windows Diagnostics &amp; Troubleshooting<small>Advanced Diagnostics &amp; Guided Troubleshooting</small></span><span id="version">Desktop</span></div></div>
       </section>
     </main>
     <footer id="status-bar" role="status"><span id="operation">Ready</span><span id="coverage-state"></span><span id="elapsed"></span></footer>

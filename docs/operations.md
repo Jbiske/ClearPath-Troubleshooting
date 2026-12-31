@@ -1,5 +1,7 @@
 # EventTrail application diagnostics
 
+For 0.9.1 see [logging, limits and filesystem checks](logging-0.9.1.md). In Diagnostics select a log record and choose **Show same operation** to retrieve correlated entries. The operation ID also appears in the guided check's technical evidence. An EventTrail access error indicates a collection gap. It cannot establish a device failure.
+
 Use **Diagnostics** to investigate EventTrail. Use **Device Health** to inspect the Windows computer. These workflows share the current Windows token. EventTrail never requests automatic elevation.
 
 ## What the checks do

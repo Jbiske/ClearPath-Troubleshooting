@@ -163,4 +163,8 @@ test('native operation validation rejects unknown and injected arguments',{skip:
   await assert.rejects(runNative(executable,{operation:'exec',command:'echo unsafe'}),/Unexpected operation argument|Unsupported operation/);
   await assert.rejects(runNative(executable,{operation:'temp.clean'}),/manifest is required/);
   await assert.rejects(runNative(executable,{operation:'performance.collect',path:'C:\\Windows'}),/Unexpected operation argument/);
+  for(const preset of [null,60,'continuous','STANDARD']) {
+    await assert.rejects(runNative(executable,{operation:'performance.collect',preset}),/supported sampling preset/);
+  }
+  await assert.rejects(runNative(executable,{operation:'temp.preview',preset:'quick'}),/Unexpected operation argument/);
 });

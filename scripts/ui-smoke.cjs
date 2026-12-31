@@ -21,6 +21,7 @@ async function start() {
   const {recordAction} = await import(pathToFileURL(path.join(root, 'lib/investigation.mjs')).href);
   const {windowFrame,updateWindowAppearance} = await import(pathToFileURL(path.join(root, 'desktop/window-style.mjs')).href);
   const {createPerformanceService} = await import(pathToFileURL(path.join(root, 'lib/performance-service.mjs')).href);
+  const {runGuidedCheck}=await import(pathToFileURL(path.join(root,'lib/guided-check.mjs')).href);
   const {performanceFixture} = await import(pathToFileURL(path.join(root, 'lib/performance-fixture.mjs')).href);
   const handle = (name, fn) => ipcMain.handle(`clearpath:${name}`, (_event, ...args) => fn(...args));
   const {version} = require(path.join(root, 'package.json'));
@@ -55,7 +56,22 @@ async function start() {
     if (nextInvestigation) { const result = nextInvestigation; nextInvestigation = undefined; sessions.set(result.id,result); return result; }
     throw new Error('Live collection is unavailable in UI smoke checks.');
   });
-  handle('cancel', () => {completeCancelled?.(); return {accepted:!!completeCancelled};});
+  let guidedController;
+  handle('guided-check',async request=>{
+    guidedController=new AbortController();
+    const data=sessions.get(request.sessionId);
+    try {
+      return await runGuidedCheck(data,request,{collectors:{directory:'unused'},signal:guidedController.signal,
+        status:async()=>({deviceName:data.device.name}),confirm:async()=>false,
+        onProgress:stage=>win.webContents.send('clearpath:check-progress',stage),
+        native:async (_exe,{preset},{signal})=>{
+          await new Promise(resolve=>setTimeout(resolve,480));
+          signal.throwIfAborted();
+          return performanceFixture({preset});
+        }});
+    }finally{guidedController=undefined;}
+  });
+  handle('cancel', () => {if(guidedController){guidedController.abort();return {accepted:true};}completeCancelled?.(); return {accepted:!!completeCancelled};});
   handle('load-scans', () => saved);
   handle('save-investigation', async id => {
     await new Promise(resolve => setTimeout(resolve, 60));
@@ -78,11 +94,12 @@ async function start() {
   handle('export', payload => { exportedReports.push(payload); return {saved:true}; });
   handle('reference', () => undefined);
   const performance=createPerformanceService({executable:'unused',tempRoot:'C:\\Users\\sample-user\\AppData\\Local\\Temp',confirmCleanup:async()=>cleanupApproved,openAction:async()=>{},loadHistory:async()=>performanceSaved,saveHistory:async items=>{performanceSaved=items;},onProgress:stage=>win.webContents.send('clearpath:performance-progress',stage),runner:async(_exe,request,{onProgress,signal})=>{
-    if(request.operation==='performance.collect'){onProgress('Sampling fixture CPU, memory and disk activity');await new Promise(resolve=>setTimeout(resolve,250));return {...performanceFixture({followUp:performanceScans++>0}),cancelled:signal.aborted};}
+    if(request.operation==='performance.collect'){onProgress('Sampling fixture CPU, memory and disk activity');await new Promise(resolve=>setTimeout(resolve,250));return {...performanceFixture({followUp:performanceScans++>0,preset:request.preset}),cancelled:signal.aborted};}
     if(request.operation==='temp.preview')return {root:'C:\\Users\\sample-user\\AppData\\Local\\Temp',files:[{path:'C:\\Users\\sample-user\\AppData\\Local\\Temp\\example.tmp',identity:'000000010000000200000003',size:10485760,modifiedTicks:'639000000000000000',createdTicks:'639000000000000000'}],eligibleBytes:10485760,minimumAgeDays:7,skipped:{recent:1,locked:1,excluded:1},capped:false};
     if(request.operation==='temp.clean'){cleanupExecutions++;return {deletedFiles:1,deletedBytes:10485760,skippedFiles:0,notAttempted:0,observedFreeSpaceIncrease:10485760};}
     throw new Error('Unexpected fixture operation.');
   }});
+  handle('performance-symptom',request=>performance.recordSymptom(request));
   handle('performance-scan',request=>performance.scan(request));
   handle('performance-action',request=>performance.action(request));
   handle('performance-cancel',()=>performance.cancel());
@@ -368,7 +385,12 @@ async function start() {
   await check('performance collection exposes real progress and cancellation',`!document.getElementById('performance-progress').hidden && !document.getElementById('performance-cancel').hidden && document.getElementById('performance-run').disabled`);
   await new Promise(resolve=>setTimeout(resolve,350));
   await check('performance findings rank investigation needs before attention',`document.querySelector('.performance-card').classList.contains('status-investigate') && document.querySelectorAll('.performance-card').length===10 && document.getElementById('performance-results').textContent.includes('not the overall condition')`);
+  await check('quick sample chart uses the five actual readings',`document.querySelector('#trend-position').max==='4'`);
+  await run(`for (const [id,v] of [['trend-metric','memory'],['performance-symptom','yes']]){const el=document.getElementById(id);el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}));}`);
+  await settle();
+  await check('chart selection and symptom recording',`document.querySelector('#performance-symptom').value==='yes' && document.querySelector('#trend-reading').textContent.length>0`);
   await capture('18-performance-dark');
+  await run(`document.getElementById('trend-metric').scrollIntoView({block:'center'})`);await capture('091-trends');
   await click('[data-perf-action="temp.preview"]');
   await check('cleanup opens a preview with explicit file and policy information',`document.getElementById('cleanup-dialog').open && document.getElementById('cleanup-preview-content').textContent.includes('example.tmp') && document.getElementById('cleanup-preview-content').textContent.includes('confirmation')`);
   await capture('19-cleanup-preview');
@@ -421,6 +443,7 @@ async function start() {
   await click('#diagnostics-summary'); await click('#diagnostics-list [data-entry]');
   await click('#diagnostics-copy'); await capture('diagnostics');
   await check('diagnostics selection shows stable code',`document.getElementById('diagnostics-details').textContent.includes('ET-COLLECTOR-MISSING')`);
+  await click('#diagnostics-correlate');await check('operation shortcut uses the selected operation ID',`document.querySelector('[name=operationId]').value==='fixture'`);
   await input('diagnostics-search','no-match'); await click('#diagnostics-apply');
   await check('operational log filter and empty state',`!document.querySelector('#diagnostics-list [data-entry]')`);
   await click('#diagnostics-reset'); await click('#diagnostics-refresh'); await click('#diagnostics-directory');
@@ -429,7 +452,7 @@ async function start() {
   await click('#diagnostics-close');
   if(bundles.length) throw new Error('Preview cancellation exported a bundle.');
   await click('#diagnostics-support'); await click('#diagnostics-export');
-  if(bundles.length!==1 || bundles[0]!=='fixture' || copies.length!==2) throw new Error('Support export or clipboard fixture mismatch.');
+  if(bundles.length!==1 || bundles[0]!=='fixture' || copies.length!==2) throw new Error('Support export or clipboard fixture mismatch. '+JSON.stringify({bundles,copies:copies.length,rendererErrors}));
   await go('performance');
   for(const action of ['task-manager.open','startup.open','updates.open','restart.guide']) {
     const button='[data-perf-action="'+action+'"]';
@@ -519,6 +542,41 @@ async function start() {
   await check('running investigation exposes cancellation',`!document.getElementById('scan-progress').hidden && !document.getElementById('cancel-button').disabled`);
   await click('#cancel-button');
   await check('cancelled case retains finished module evidence',`document.getElementById('result-status').textContent.includes('cancelled') && document.querySelector('.finding-card')`);
+  await check('sample cases cannot run live checks',`document.querySelector('#guide-run').disabled`);
+  cancellationProbe=completeCancelled=undefined;
+  await click('#new-button');await click('#confirm-discard');
+  nextInvestigation={...demo({...general,profileId:'general'}),mode:'live',problemDescription:'UI fixture · intermittent delays during sign-in'};
+  await click('#investigate-button');
+  await click('.finding-card[aria-pressed=true]');
+  await check('finding inspector distinguishes evidence and explanation',`document.querySelector('#detail-content').textContent.includes('Contradictory evidence')`);
+  await click('[data-guide-finding]');
+  await input('guide-check','performance.sample');await input('guide-preset','standard');
+  await click('#guide-run');
+  await check('guided collection locks other operations and exposes progress',`document.getElementById('save-button').disabled && !document.getElementById('guide-progress').hidden`);
+  await new Promise(resolve=>setTimeout(resolve,500));
+  await check('guided result records the requested duration',`document.querySelector('.check-result').textContent.includes('30 readings')`);
+  await input('guide-symptom','yes');await settle();
+  await check('symptom annotations refine the assessment',`document.querySelector('.check-result .guide-strength').textContent.includes('Strong supporting')`);
+  await check('sample duration survives the annotation',`document.getElementById('guide-preset').value==='standard'`);
+  await scrollToTabs();await capture('091-guided');
+  win.setSize(840,640);await settle();await scrollToTabs();await capture('091-guided-840');
+  await check('guided results fit a compact laptop viewport',`document.documentElement.scrollWidth<=innerWidth+1`);
+  win.setSize(1400,980);await settle();
+  await click('#guide-run');await click('#guide-stop');await new Promise(resolve=>setTimeout(resolve,450));
+  await check('cancelling a new check retains previous evidence',`document.querySelector('#guide-history').options.length===3 && document.querySelector('.check-result').textContent.includes('Cancelled')`);
+  await input('category','networking');await input('guide-check','network.tcp');await input('guide-host','fixture.invalid');await input('guide-port','443');
+  await scrollToTabs();await capture('091-network');
+  await click('#guide-run');
+  await check('declined network confirmation starts no operation',`document.querySelector('#guide-history').options.length===3 && document.getElementById('toast').textContent.includes('declined')`);
+  await click('#save-button');await go('history');await input('case-filter','');await input('case-search','');
+  await check('saved guided case is available without older case filters',`document.querySelector('[data-saved]')`);
+  await click('[data-saved]');await click('#tab-timeline');await scrollToTabs();await capture('091-timeline');
+  await check('reopened timeline links checks and symptom entries',`document.querySelectorAll('[data-check-run]').length===3 && document.getElementById('timeline-list').textContent.includes('Windows ·')`);
+  await click('[data-check-run]');
+  await check('timeline opens individual assessment',`document.querySelector('#guide-symptom').value==='yes'`);
+  await click('#export-button');
+  await check('sharing summary omits process detail',`document.querySelector('#share-preview').textContent.includes('Guided diagnostic checks') && !document.querySelector('#share-preview').textContent.includes('example-app')`);
+  await click('#cancel-share');
   if (rendererErrors.length) throw new Error(`Renderer errors: ${rendererErrors.join('; ')}`);
   const result = {checks, rendererErrors, theme, desktop, compact, small, savedCount:saved.length, exportCount:exportedReports.length};
   await fs.writeFile(path.join(output, 'qa-result.json'), JSON.stringify(result, null, 2));

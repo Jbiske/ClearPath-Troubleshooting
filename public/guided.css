@@ -1,0 +1,29 @@
+#guided { min-width:0; margin:12px 0; padding:14px 16px; scroll-margin-top:60px; overflow-wrap:anywhere; font-size:13px; }
+.guide-heading,#guide-progress,.guide-response,.guide-history,#guide-form { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 14px; }
+.guide-heading span,#guided p,.guide-target,.reasoning ul { color:var(--muted); }
+.guide-heading h2,.guide-heading h3 { font-size:15px; font-weight:600; margin:0; }
+.guide-target,#guided p { margin:5px 0; }
+#guide-form { justify-content:flex-start; align-items:flex-end; margin:10px 0 6px; }
+#guide-form label { display:grid; gap:4px; min-width:0; flex:1 1 150px; }
+#guide-form label:first-child { flex:2 1 300px; }
+#guide-form label:has(#guide-port) { flex:0 1 95px; }
+#guide-form input,#guide-form select,#guided select { max-width:100%; min-width:0; min-height:36px; font-size:13px; }
+#guided summary { color:var(--accent); padding:4px 0; cursor:pointer; }
+#guide-progress,.guide-history,.check-result { margin-top:10px; padding-top:10px; border-top:1px solid var(--divider); }
+#guide-progress,.guide-strength,.reasoning b,#guided b { color:var(--accent); }
+#guide-progress[hidden] { display:none; }
+.guide-history { justify-content:flex-start; }
+#guided #guide-history { scroll-margin:65px; width:auto; flex:1 1 260px; }
+#guided #guide-symptom { width:auto; }
+.guide-strength { margin:3px 0; font-size:12px; font-weight:600; }
+.guide-strength.insufficient { color:var(--muted); }
+.guide-strength.contrary { color:var(--warning); }
+.guide-response,.reasoning { background:var(--surface-raised); padding:10px 12px; border-radius:var(--radius); margin:10px 0; }
+.guide-pair { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:10px 0; }
+#guided ul,.reasoning ul { margin:3px 0 6px; padding-left:18px; }
+.check-result { scroll-margin:60px; }
+.check-result h3 { margin:8px 0; }
+.check-result pre { max-height:320px; white-space:pre-wrap; overflow:auto; }
+.workbench-entry .timeline-dot { background:var(--accent); }
+.workbench-entry .timeline-body span { color:var(--accent); }
+@media (max-width:1000px) { .guide-pair { grid-template-columns:1fr; } #guided { padding:12px; } }

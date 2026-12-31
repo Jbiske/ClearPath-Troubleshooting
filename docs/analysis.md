@@ -1,5 +1,7 @@
 # Diagnostic analysis and case records
 
+The [0.9.1 guided workflow](adr-003-guided.md) adds individual case checks and strength classifications. The [provider review](accuracy-0.9.1.md) documents event recognition, code references and recovery limits.
+
 ## Scope
 
 The investigation request accepts a fixed profile ID, an optional description, a time window and optional module overrides. The main process independently validates each value. Profiles choose existing local collectors. They cannot specify a command, path, provider query or action. A manual selection takes precedence and the analysis names omitted profile modules. Older requests without a profile retain keyword selection, general scans and the exploratory fallback.
@@ -15,11 +17,11 @@ The investigation request accepts a fixed profile ID, an optional description, a
 | hardware | System | Hardware, storage and device warnings, inventory, supported disk and battery readings |
 | services | System, Applications | Service termination, timeout, dependency and state events, current service status and nearby application failures |
 
-The native System module reads System and Setup records, selected service, restart and servicing history, the Kernel-PnP configuration channel and independent device snapshots. Configuration events provide context. Device warnings can link to a nearby configuration event when the device instance matches. A busy log can exhaust its query limit. The selected sources do not enumerate every driver history channel. Network configuration cannot establish reachability. EventTrail sends no active probes or external analysis requests.
+The native System module reads System and Setup records, selected service, restart and servicing history, the Kernel-PnP configuration channel and independent device snapshots. Configuration events provide context. Device warnings can link to a nearby configuration event when the device instance matches. A busy log can exhaust its query limit. The selected sources do not enumerate every driver history channel. Network configuration cannot establish reachability. Automatic profile collection sends no active probes or external analysis requests. Targeted network checks require separate technician selection.
 
 The slow, crashes and updates profiles request one read-only `performance.collect` operation when System is selected. This invokes the existing bounded performance helper, including its internal checks of recent updates and temporary-file totals. The investigation retains only the selected measurements and their coverage. It discards the helper's username, temporary-file estimate and separate seven-day update list. No cleanup manifest is created for use by the investigation. The separate Performance workflow still requires a fresh preview and explicit confirmation for cleanup. The general **sample** also has illustrative measurements for exploring the workbench. General live scans do not sample performance.
 
-The helper requests four samples at one-second intervals. Sustained CPU requires at least three usable samples with more than 85% utilization in at least 80% of them. This describes the short observation only. Memory use, available capacity, disk activity, queue length and process observations have independent meanings. The same thresholds as the Performance workspace apply. Skipped processes, unsupported counters, missing permissions and incomplete sources can affect interpretation. A profile or helper failure retains completed module evidence. Cancelled scans retain already returned modules.
+Profiles use the Quick preset of five one-second intervals. The [Performance workspace](performance-0.9.1.md) also offers 30- and 60-second observations. Sustained CPU requires a complete observation with utilization above 85% in at least 80% of its intervals. This describes the measured period only. Memory use, commit, paging, available capacity, disk activity, queue length and process observations have independent meanings. The same thresholds as the Performance workspace apply. Skipped processes, unsupported counters, missing permissions and incomplete sources can affect interpretation. A profile or helper failure retains completed module evidence. Cancelled scans retain already returned modules.
 
 ## How to read a finding
 

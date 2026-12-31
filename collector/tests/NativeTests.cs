@@ -22,6 +22,15 @@ namespace EventTrail.Native {
             Directory.CreateDirectory(root);Directory.CreateDirectory(outside);
             try {
                 Check("CPU delta",()=>PerformanceCollector.CpuPercent(25,100)==75);
+                Check("Finite sample presets",()=>PerformanceCollector.SampleCount("quick")==5 &&
+                    PerformanceCollector.SampleCount("standard")==30 && PerformanceCollector.SampleCount("extended")==60);
+                Check("Invalid sample preset",()=>{
+                    foreach(string invalid in new[]{null,"","60","QUICK","continuous"}) {
+                        try { PerformanceCollector.SampleCount(invalid); return false; }
+                        catch(ArgumentException) {}
+                    }
+                    return true;
+                });
                 Check("Windows access failures",()=>Program.Error(new System.ComponentModel.Win32Exception(5)).Contains("denied access")
                     && Program.Error(new IOException("Other facility", unchecked((int)0x80040005))) == "Other facility");
                 Check("CPU invalid deltas",()=>PerformanceCollector.CpuPercent(101,100)==null && PerformanceCollector.CpuPercent(1,0)==null);

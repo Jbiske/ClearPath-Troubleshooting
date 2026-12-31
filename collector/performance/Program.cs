@@ -46,7 +46,16 @@ namespace EventTrail.Native {
                     throw new ArgumentException("Unsupported performance protocol version.");
                 request.Remove("protocolVersion");
                 string operation = (string)request["operation"];
-                foreach (string key in request.Keys) if (key != "operation" && !(operation == "temp.clean" && key == "candidates")) throw new ArgumentException("Unexpected operation argument.");
+                foreach (string key in request.Keys) {
+                    if (key == "operation" || operation == "temp.clean" && key == "candidates"
+                        || operation == "performance.collect" && key == "preset") continue;
+                    throw new ArgumentException("Unexpected operation argument.");
+                }
+                string preset = "quick";
+                if (request.TryGetValue("preset", out object requested)) {
+                    preset = requested as string;
+                    PerformanceCollector.SampleCount(preset); // Reject before initializing collectors.
+                }
                 if (operation == "self-test") {
                     Emit(Obj("type", "result", "data", Obj("version", typeof(Program).Assembly.GetName().Version.ToString(3),
                         "success", PerformanceCollector.CpuPercent(25, 100) == 75 && PerformanceCollector.CpuPercent(101, 100) == null)));
@@ -58,7 +67,7 @@ namespace EventTrail.Native {
                     try { while (true) { string next = Console.ReadLine(); if (next == null || next == "cancel") { cancel.Cancel(); break; } } } catch { cancel.Cancel(); }
                 });
                 object data;
-                if (operation == "performance.collect") data = PerformanceCollector.Collect(cancel.Token);
+                if (operation == "performance.collect") data = PerformanceCollector.Collect(cancel.Token,preset);
                 else if (operation == "temp.preview") data = SafeTemp.Preview(cancel.Token);
                 else {
                     if (!request.ContainsKey("candidates")) throw new ArgumentException("A reviewed candidate manifest is required.");

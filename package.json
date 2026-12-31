@@ -1,6 +1,6 @@
 {
   "name": "clearpath-windows-diagnostics",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Windows Diagnostics & Troubleshooting",
   "repository": "https://github.com/Jbiske/ClearPath-Troubleshooting.git",
   "author": "EventTrail",
@@ -69,7 +69,7 @@
   "devDependencies": {
     "@electron/asar": "3.4.1",
     "app-builder-lib": "26.15.3",
-    "electron": "44.13.3",
+    "electron": "44.13.4",
     "electron-builder": "26.15.3"
   }
 }

@@ -39,6 +39,15 @@ internal static class Program
                 Console.WriteLine(Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "unknown");
                 return 0;
             }
+            if (args is ["--network-check"] or ["--app-registration"])
+            {
+                if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Live collection requires Windows.");
+                var request = CheckInput.Read();
+                object response = args[0] == "--network-check"
+                    ? NetworkCheck.Run(request).GetAwaiter().GetResult() : RegistrationCheck.Run(request);
+                Console.WriteLine(JsonSerializer.Serialize(response, JsonOptions));
+                return 0;
+            }
             if (args is ["--status"])
             {
                 if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Live collection requires Windows.");
@@ -224,6 +233,8 @@ internal static class Program
         });
         Check("event source permissions and timeouts", EventCollector.RunSelfTests);
         Check("network snapshot parsing and limitations", NetworkCollector.RunSelfTests);
+        Check("single destination and versioned network request validation", NetworkCheck.SelfTest);
+        Check("registration icon matching without opening files", RegistrationCheck.SelfTest);
         return checks;
     }
 }

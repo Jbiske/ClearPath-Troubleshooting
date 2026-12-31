@@ -73,8 +73,9 @@ try {
     const target = path.join(output, file);
     const destination = path.join(temporary, flavor);
     await run(sevenZip, ['x', '-y', '-o' + destination, target,
-      'resources/app.asar', 'resources/collector/*'], options);
+      'resources/app.asar', 'resources/collector/*', 'resources/elevate.exe'], options);
     const extracted = path.join(destination, 'resources');
+    assert.ok(!(await readdir(extracted)).some(name=>name.toLowerCase()==='elevate.exe'), 'Unexpected elevation helper in '+flavor);
     assert.equal(await digest(path.join(extracted, 'app.asar')), archiveHash);
     const directory = collectorPaths(root, extracted).directory;
     assert.deepEqual((await readdir(directory)).sort(), [...COLLECTOR_FILES].sort());
@@ -89,7 +90,7 @@ try {
   assert.equal(await cli('--version'), pkg.version);
   const check = JSON.parse(await cli('--self-test'));
   assert.equal(check.protocolVersion, PROTOCOL_VERSION);
-  assert.ok(check.success && check.tests >= 12 && check.checks.length === check.tests);
+  assert.ok(check.success && check.tests >= 15 && check.checks.length === check.tests);
   const performance = await runNative(paths.performance, {operation:'self-test'});
   assert.deepEqual(performance, {success:true, version:pkg.version});
   const status = JSON.parse(await cli('--status'));

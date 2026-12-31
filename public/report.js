@@ -1,3 +1,4 @@
+import {checkById,STRENGTHS,SYMPTOMS} from '../lib/guidance.mjs';
 import { caseStatusName, profileById } from '../lib/profiles.mjs';
 
 const fence=value=>{
@@ -45,6 +46,13 @@ export function buildReport(s) {
     const {deviceChanges,...comparison}=s.comparison;
     lines.push(fence(JSON.stringify(comparison,null,2)));
   } else lines.push(...(s.comparison?.limitations || ['No prior comparison available.']));
+  if (s.guidedChecks?.length) {
+    lines.push('## Guided diagnostic evidence','These records include the selected destinations and unredacted observations.');
+    for(const row of s.guidedChecks) {
+      lines.push('### '+checkById(row.checkId).name+' · '+row.completedAt,
+        'Recorded result · '+row.status+' · '+row.durationMs+' ms',fence(JSON.stringify(row,null,2)));
+    }
+  }
   if (s.performance) lines.push('## Current performance observations','These readings describe collection time only.',fence(JSON.stringify(s.performance,null,2)));
   lines.push('## Findings');
   for (const f of s.findings) {
@@ -53,7 +61,7 @@ export function buildReport(s) {
       'Structured fields',fence(JSON.stringify(f.structured,null,2)),`Evidence keys: ${f.evidence.map(e=>e.eventKey).join(', ')}`,
       `Success evidence keys: ${f.successEventKeys.join(', ')}`);
     if (f.relatedEventKeys?.length) lines.push('Related event keys · '+f.relatedEventKeys.join(', '));
-    for (const [label,items] of [['Possible explanations',f.possibleCauses],['Current context',f.context],['Limitations',f.limitations]]) {
+    for (const [label,items] of [['Possible explanations',f.possibleCauses],['Supporting context',f.context],['Limitations',f.limitations]]) {
       if (items?.length) lines.push(label,...items.map(item=>'- '+plain(item)));
     }
     lines.push('Manual steps',...f.steps.map((step,i)=>`- [${s.notes.tried[f.id]?.includes(i)?'x':' '}] ${plain(step)}`),`Reviewed: ${s.notes.reviewed.includes(f.id)?'yes':'no'}`);
@@ -284,6 +292,19 @@ export function buildShareReport(session,options={}) {
   }
   const readings=(session.performance?.diagnostics || []).filter(item=>['investigate','attention'].includes(item.status));
   if (readings.length) lines.push('## Current observations',...readings.slice(0,3).map(item=>'- '+item.name+' · '+item.reading),'Short samples cannot establish persistent load or past conditions.');
+  if (session.guidedChecks?.length) {
+    lines.push('## Guided diagnostic checks','Check destinations, individual measurements and technical records are omitted.');
+    for(const row of session.guidedChecks) {
+      const annotation=row.symptoms?.at(-1);
+      const checks=annotation?.assessments || row.assessments;
+      const def=checkById(row.checkId);
+      const strengths=checks.map(a=>(['cpu','memory','disk'].includes(a.metric)?
+        ({cpu:'CPU',memory:'Memory',disk:'Storage'})[a.metric]+' · ':'')+STRENGTHS[a.strength]);
+      lines.push('- '+localTime(row.completedAt)+' · '+def.name+' · '+row.status+' · '+strengths.join(' / ')+
+        (annotation?' · '+SYMPTOMS[annotation.value]:''));
+    }
+    if(session.caseStatus!=='resolved')lines.push('Open question · Does the symptom recur when the original task is repeated under comparable conditions? Check the verification entries.');
+  }
   lines.push('## Recommended next check',nextCheck);
   if (active?.verification) lines.push('Suggested verification · '+active.verification);
   lines.push('## Manual checklist status',`${steps.filter(step=>step.tried).length} of ${steps.length} manual steps marked tried; ${session.notes?.reviewed?.length || 0} finding(s) marked reviewed.`);

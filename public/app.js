@@ -1,3 +1,4 @@
+import {initGuided,inspectorGuide,caseActivity,activityMarkup} from './guided.js';
 import {initDiagnostics} from './diagnostics.js';
 import {PROFILES,CASE_STATUSES,caseStatusName,profileById} from '../lib/profiles.mjs';
 import {overview, coverage, duration, resources, priority, signal, esc, date, names} from './workbench.js';
@@ -53,16 +54,19 @@ $('case-form').onsubmit=event=>{
 const checkboxes = [...document.querySelectorAll('.module-options input')];
 document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon));
 const dirty = () => Boolean(report && revision !== savedRevision);
-const locked = () => busy || saving || switching || performanceBusy;
+let checking=false;
+const locked = () => checking || busy || saving || switching || performanceBusy;
+const guided=initGuided({api,locked:()=>locked() || pendingNotes>0,lock:value=>{checking=value;updateControls();},
+  update:session=>{report={...session,comparison:report.comparison};revision++;render();},annotate:note,toast});
 function notify(message, error = false) { noticeView=view; $('notice').textContent = message; $('notice').hidden = !message; $('notice').classList.toggle('coverage-error', error); }
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => $('toast').hidden = true, 4500); }
 function updateControls() {
-  updateBar();
+  updateBar();guided.sync();
   for(const id of ['overview-new','overview-quick','overview-export','note-add']) $(id).disabled=locked() || pendingNotes>0;
   if(!report) $('overview-export').disabled=true;
   document.querySelectorAll('[data-sample]').forEach(button=>button.disabled=locked() || !api);
   if(!liveAvailable || !api) $('overview-quick').disabled=true;
-  performanceUI?.setExternalBusy(busy || saving || switching);
+  performanceUI?.setExternalBusy(checking || busy || saving || switching);
   document.querySelectorAll('#investigation-form button,#investigation-form input,#investigation-form textarea,#investigation-form select').forEach(el => el.disabled = locked());
   $('problem').disabled = locked() || mode !== 'targeted';
   $('investigate-button').disabled = locked() || !liveAvailable || !api;
@@ -250,11 +254,13 @@ function renderHealth() {
 }
 function explain(f) {
   const list=(heading,lines)=>lines?.length?`<h3>${heading}</h3><ul>${lines.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>`:'';
-  return `${list('Possible explanations',f.possibleCauses)}${list('Related observations',f.context)}${list('Limitations',f.limitations)}
+  const code=f.codeExplanation;
+  return `${code?`<h3>Documented code</h3><p>${esc(code.code)} · ${esc(code.symbol)} · ${esc(code.meaning)}</p>`:''}${list('Possible explanations',f.possibleCauses)}${list('Related observations',f.context)}${list('Limitations',f.limitations)}
     <h3>Verify the outcome</h3><p>${esc(f.verification || 'Repeat the reported action, record what happened, then compare a fresh collection.')}</p>`;
 }
 function renderLinked(f) {
   selected=f?.id;
+  guided.display(report,f);
   $('linked-evidence').innerHTML='<h2 class="panel-heading">Event evidence</h2>';
   $('finding-guide').innerHTML='<h2 class="panel-heading">Next check</h2>';
   if(!f) {
@@ -324,7 +330,7 @@ function setStatus(snapshot) {
 }
 function updateBar() {
   const {complete,total}=coverage(report);
-  $('operation').textContent=busy?'Collecting evidence…':performanceBusy?'Performance operation…':saving?'Saving case…':'Ready';
+  $('operation').textContent=checking?'Running diagnostic check…':busy?'Collecting evidence…':performanceBusy?'Performance operation…':saving?'Saving case…':'Ready';
   $('coverage-state').textContent=total?`${complete}/${total} case sources · ${report.mode==='demo'?'Sample':report.status}`:'No investigation open';
   $('elapsed').textContent=busy ? ((performance.now()-setBusy.started)/1000).toFixed(1)+' s' : duration(report);
   $('sample-flag').hidden=report?.mode!=='demo' || !['overview','investigation','health','evidence'].includes(view);
@@ -340,6 +346,7 @@ function renderTimeline() {
   if (!report) return;
   const events = report.events.filter(e => $('timeline-context').checked || !['context','unknown'].includes(e.outcome)).slice().sort((a,b) => Date.parse(a.time)-Date.parse(b.time));
   const items = events.map(e => ({time:e.time, event:e}));
+  items.push(...caseActivity(report));
   if (report.incidentTime) items.push({time:report.incidentTime, marker:true});
   items.sort((a,b) => Date.parse(a.time)-Date.parse(b.time));
   let day = '';
@@ -347,8 +354,9 @@ function renderTimeline() {
     const label = new Date(item.time).toLocaleDateString(undefined, {weekday:'short', month:'short', day:'numeric'});
     const heading = day !== label ? `<h3 class="timeline-day">${esc(label)}</h3>` : ''; day = label;
     if (item.marker) return `${heading}<div class="timeline-marker"><time>${esc(clock(item.time))}</time><strong>Reported problem time</strong></div>`;
+    if(item.label)return heading+activityMarkup(item,clock);
     const e = item.event;
-    return `${heading}<button class="timeline-row ${esc(e.outcome)}" data-event="${esc(e.eventKey)}"><time class="timeline-time">${esc(clock(e.time))}</time><span class="timeline-dot" aria-hidden="true"></span><span class="timeline-body"><strong>${esc(eventTitle(e))}</strong><span>${esc(e.provider)} · Event ${e.id}${e.structured.errorCode ? ` · ${esc(e.structured.errorCode)}` : ''}</span></span><span>${icon('arrow')}</span></button>`;
+    return `${heading}<button class="timeline-row ${esc(e.outcome)}" data-event="${esc(e.eventKey)}"><time class="timeline-time">${esc(clock(e.time))}</time><span class="timeline-dot" aria-hidden="true"></span><span class="timeline-body"><strong>${esc(eventTitle(e))}</strong><span>Windows · ${esc(e.provider)} · Event ${e.id}${e.structured.errorCode ? ` · ${esc(e.structured.errorCode)}` : ''}</span></span><span>${icon('arrow')}</span></button>`;
   }).join('') || `<p class="empty-state">${needsCollectionFirst() ? 'No diagnostic evidence was collected. Review Collection details and run the check again.' : 'No failures or successes in this window. Include background events or review collection coverage.'}</p>`;
   $('more-timeline').hidden = items.length <= timelineLimit;
 }
@@ -378,7 +386,7 @@ function showFinding(id, prior = false) {
   detailId = id; detailRun = prior ? source : undefined;
   const recovery = f.status==='observation' ? 'This observation needs corroborating evidence.' : f.status === 'recovery-observed' ? 'A matching later success was collected. Confirm whether your symptom is resolved.' : f.status === 'failure-after-success' ? 'A failure followed an earlier successful attempt.' : f.status === 'context' ? 'This event provides background context. It does not establish a fault.' : f.status === 'unknown' ? 'This event’s outcome is unclassified. Review the original evidence before treating it as a failure.' : 'No matching later success was collected. This does not establish a current fault.';
   const related = (source.correlations || []).filter(c => c.findingIds.includes(id));
-  $('detail-content').innerHTML = `${prior ? '<span class="mode-tag">PREVIOUS RUN</span>' : ''}<h2>${esc(f.title)}</h2><span class="finding-status ${esc(f.status)}">${esc(states[f.status])}</span>${readableFields(f.structured,[['First recorded',date(f.firstSeen)],['Latest recorded',date(f.lastSeen)],['Occurrences',f.count]])}<h3>What this tells us</h3><p>${esc(f.meaning)}</p><p>${esc(recovery)}</p>${explain(f)}<h3>Manual checks</h3>${f.steps.map((step,i) => `<label class="manual-step"><input type="checkbox" data-step="${i}" ${source.notes?.tried?.[id]?.includes(i) ? 'checked' : ''} ${prior ? 'disabled' : ''}><span>${esc(step)}</span></label>`).join('')}${!prior ? `<p class="muted">Tick steps you’ve tried, then save to keep your notes.</p><button id="review-finding" class="button secondary" ${report.notes.reviewed.includes(id) ? 'disabled' : ''}>${report.notes.reviewed.includes(id) ? 'Reviewed' : 'Mark reviewed'}</button>` : ''}${f.link ? ` <button class="text-button" data-reference="${esc(f.link)}">Microsoft guidance ↗</button>` : ''}<details class="detail-section"><summary>Why this was included</summary><p>${esc(f.relevance.reason)}</p>${related.map(c => `<p>${esc(c.reason)}</p>`).join('')}</details><details class="detail-section"><summary>Original evidence (${f.evidence.length} events)</summary>${f.evidence.map(rawEvent).join('')}<details><summary>Structured signature</summary><pre>${esc(JSON.stringify(f.structured,null,2))}</pre></details></details>`;
+  $('detail-content').innerHTML = `${prior ? '<span class="mode-tag">PREVIOUS RUN</span>' : ''}<h2>${esc(f.title)}</h2><span class="finding-status ${esc(f.status)}">${esc(states[f.status])}</span>${readableFields(f.structured,[['First recorded',date(f.firstSeen)],['Latest recorded',date(f.lastSeen)],['Occurrences',f.count]])}<h3>What this tells us</h3><p>${esc(f.meaning)}</p><p>${esc(recovery)}</p>${inspectorGuide(source,f,prior)}${explain(f)}<h3>Manual checks</h3>${f.steps.map((step,i) => `<label class="manual-step"><input type="checkbox" data-step="${i}" ${source.notes?.tried?.[id]?.includes(i) ? 'checked' : ''} ${prior ? 'disabled' : ''}><span>${esc(step)}</span></label>`).join('')}${!prior ? `<p class="muted">Tick steps you’ve tried, then save to keep your notes.</p><button id="review-finding" class="button secondary" ${report.notes.reviewed.includes(id) ? 'disabled' : ''}>${report.notes.reviewed.includes(id) ? 'Reviewed' : 'Mark reviewed'}</button>` : ''}${f.link ? ` <button class="text-button" data-reference="${esc(f.link)}">Microsoft guidance ↗</button>` : ''}<details class="detail-section"><summary>Why this was included</summary><p>${esc(f.relevance.reason)}</p>${related.map(c => `<p>${esc(c.reason)}</p>`).join('')}</details><details class="detail-section"><summary>Original evidence (${f.evidence.length} events)</summary>${f.evidence.map(rawEvent).join('')}<details><summary>Structured signature</summary><pre>${esc(JSON.stringify(f.structured,null,2))}</pre></details></details>`;
   if (!$('detail-dialog').open) $('detail-dialog').showModal(); updateControls();
   if (!prior && report.notes.reviewed.includes(id)) $('review-finding').disabled = true;
 }
@@ -420,12 +428,12 @@ function setResultTab(next) {
   for (const name of ['overview','timeline','changes','notes']) { $(`result-${name}`).hidden = name !== next; $(`tab-${name}`).classList.toggle('active', name === next); $(`tab-${name}`).setAttribute('aria-selected', String(name === next)); $(`tab-${name}`).tabIndex = name === next ? 0 : -1; }
 }
 function note(action) {
-  if (locked() || !report || (detailRun && !action.text)) return;
+  if (locked() || !report || (detailRun && !action.text && action.type!=='check-symptom')) return;
   const sessionId = report.id, findingId = detailId; pendingNotes++; updateControls();
   noteQueue = noteQueue.then(async () => {
     try {
-      const updated = await api.note({sessionId,...(action.text?{}:{findingId}),...action});
-      if (report?.id === sessionId) { report = updated; if(action.text && $('case-entry').value.trim()===action.text) $('case-entry').value=''; revision++; render(); }
+      const updated = await api.note({sessionId,...(action.text || action.type==='check-symptom'?{}:{findingId}),...action});
+      if (report?.id === sessionId) { report = {...updated,comparison:report.comparison}; if(action.text && $('case-entry').value.trim()===action.text) $('case-entry').value=''; revision++; render(); }
     } catch (error) { toast(`Notes not updated: ${error.message}`); }
     finally { pendingNotes--; updateControls(); if (report?.id === sessionId && detailId === findingId && $('detail-dialog').open) showFinding(findingId); }
   });
@@ -511,6 +519,16 @@ document.addEventListener('click', async event => {
     const panel=$('profile-readings').querySelector('details');
     if(panel) {panel.open=true; panel.querySelector('summary').focus(); panel.scrollIntoView({block:'start'});}
   }
+  if(el.dataset.guideFinding || el.dataset.checkRun) {
+    $('detail-dialog').close();
+    setView('investigation');setResultTab('overview');
+    if(el.dataset.guideFinding) {
+      selected=el.dataset.guideFinding;$('category').value='all';$('finding-search').value='';
+      if(report.findings.find(f=>f.id===selected)?.severity==='background')$('show-context').checked=true;
+      renderFindings();
+    }
+    guided.focus(el.dataset.checkRun);
+  }
   if (el.hasAttribute('data-collection')) {
     if(view!=='investigation') setView('investigation');
     const details = $('sources').closest('details'); details.open = true;
@@ -559,7 +577,7 @@ document.addEventListener('click', async event => {
   if (el.dataset.reference) try { await api.openReference(el.dataset.reference); } catch (error) { toast(error.message); }
   if (el.id === 'review-finding') note({type:'review'});
 });
-window.addEventListener('beforeunload', event => { if (dirty() || pendingNotes || performanceBusy || performanceUI?.hasUnsaved()) { event.preventDefault(); event.returnValue = ''; } });
+window.addEventListener('beforeunload', event => { if (checking || dirty() || pendingNotes || performanceBusy || performanceUI?.hasUnsaved()) { event.preventDefault(); event.returnValue = ''; } });
 if (!api) { notify('Open EventTrail using the desktop launcher.',true); $('investigate-button').disabled = $('demo-button').disabled = true; }
 else {
   api.getDiagnostics().then(setStatus).catch(()=>{ $('privilege').textContent='Privilege unknown'; });

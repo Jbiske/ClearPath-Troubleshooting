@@ -1,6 +1,6 @@
 # Windows validation
 
-Current results, reproduction steps and pending VM checks are in the [0.9.0 workbench validation record](workbench-0.9.md). See the [0.9.0 architecture decision](adr-002-workbench.md) for the current collection design. The [0.8.1 stabilization record](stabilization.md) and the older records below are historical. Their requirements and counts apply only to the stated versions.
+See the [0.9.1 build and VM acceptance record](workbench-0.9.1.md) and [guided operation design](adr-003-guided.md) for the current candidate. The [0.9.0 workbench checks](workbench-0.9.md), [0.8.1 stabilization record](stabilization.md) and earlier results below apply only to the stated versions.
 
 ## EventTrail 0.8 Performance validation
 

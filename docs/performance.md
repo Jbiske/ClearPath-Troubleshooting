@@ -1,5 +1,7 @@
 # EventTrail 0.8 Performance
 
+This document preserves the original 0.8 design and cleanup safeguards. The [0.9.1 sampling and validation record](performance-0.9.1.md) supersedes the four-interval sampling rules, memory analysis and process measurements below.
+
 Performance adds a native short-observation workflow for the helpdesk complaint "my computer is slow." It preserves the existing event investigations, schema-v2 history, device-health views, themes, evidence drawers and export controls. The .NET Framework helper remains separate from the read-only .NET 10 investigation executable. See [ADR 001](adr-001-collection.md).
 
 ## Workflow

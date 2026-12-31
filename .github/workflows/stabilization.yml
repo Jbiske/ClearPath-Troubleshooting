@@ -30,6 +30,8 @@ jobs:
         run: npm.cmd run build
       - name: Verify packaged files, both native protocols and ASAR startup
         run: npm.cmd run smoke:bundle
+      - name: Exercise bundled network checks on loopback and inspect local registration metadata
+        run: node scripts/check-network.mjs release-desktop/win-unpacked/resources/collector
       - name: Compare native health fixtures with the 0.8.1 provider
         run: node test/health-parity.mjs release-desktop/win-unpacked/resources/collector/EventTrail.Collector.exe
       - name: Exercise main process IPC and read-only preflight

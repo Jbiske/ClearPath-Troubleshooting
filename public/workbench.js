@@ -28,7 +28,7 @@ function usage(total,free) {
 }
 function spark(samples,label) {
   const values=(samples || []).filter(Number.isFinite);
-  if(values.length<2) return '';
+  if(values.length<2 || values.length!==samples.length) return '';
   const points=values.map((n,i)=>`${(i*120/(values.length-1)).toFixed(2)},${(32-0.3*Math.min(100,Math.max(n,0))).toFixed(2)}`).join(' ');
   return `<svg role="img" aria-label="${esc(label)} (0–100%): ${esc(values.map(x=>Math.round(x)).join(', '))}" viewBox="0 0 120 34" preserveAspectRatio="none" class="spark"><polyline points="${points}" stroke="currentColor" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
 }
@@ -38,18 +38,25 @@ export function resources(sample,report) {
   const disk=health?.volumes.items.find(v=>v.freePercent!==null);
   const boot=health?.inventory.items[0]?.LastBootTime;
   const cpu=sample?.cpu, memory=sample?.memory, storage=sample?.storage;
-  const readings=cpu?.available ? (cpu.samples || []).map(item=>item.percent) : [];
+  const readings=(cpu?.samples || []).map(item=>item.percent);
   const cpuUse=Number.isFinite(readings.at(-1)) ? Math.round(readings.at(-1)) : null;
   const ram=memory?.available ? usage(memory.totalBytes,memory.availableBytes) : null;
   const used=storage?.available ? usage(storage.totalBytes,storage.freeBytes) : usage(disk?.SizeBytes,disk?.FreeBytes);
   const seconds=sample?.uptime?.available ? sample.uptime.seconds : (Date.parse(health?.inventory.collectedAt)-Date.parse(boot))/1000;
   const row=(symbol,title,value,detail,chart='')=>`<div class="reading">${icon(symbol)}<span>${title}</span><strong>${esc(typeof value==='number'?value+'%':value ?? '—')}</strong><small>${esc(detail)}</small>${chart || meter(value)}</div>`;
   const busy=(storage?.activitySamples || []).map(s=>s.busyPercent);
+  const sampleCount=values=>{
+    const count=values.filter(Number.isFinite).length;
+    if(!values.length) return 'Not sampled';
+    const expected=sample.requestedSamples ?? values.length;
+    return count===expected?count+' samples':count+' / '+expected+' samples';
+  };
+  const duration=sample?.sampledMs ?? cpu?.elapsedMs;
   return `<div class="resource-strip">
-    ${row('cpu','CPU',cpuUse,readings.length?`${readings.length} samples${Number.isFinite(cpu.elapsedMs)?' · '+(cpu.elapsedMs/1000).toFixed(1)+' s':''}`:'Not sampled',spark(readings,'CPU'))}
+    ${row('cpu','CPU',cpuUse,sampleCount(readings)+(Number.isFinite(duration)?' · '+(duration/1000).toFixed(1)+' s':''),spark(readings,'CPU'))}
     ${row('memory','Memory',ram,ram===null?'Not sampled':gb(memory.availableBytes)+' free')}
     ${row('drive','Storage',used,used===null?'Not sampled':`${storage?.drive || disk?.Drive || ''} ${gb(storage?.available ? storage.freeBytes : disk.FreeBytes)} free`)}
-    ${!report ? row('pulse','Disk activity',Number.isFinite(busy.at(-1))?Math.round(busy.at(-1)):null,busy.length?busy.length+' samples':'Not sampled',spark(busy,'Disk activity')):''}
+    ${!report ? row('pulse','Disk activity',Number.isFinite(busy.at(-1))?Math.round(busy.at(-1)):null,sampleCount(busy),spark(busy,'Disk activity')):''}
     ${row('clock','Uptime',Number.isFinite(seconds) && seconds>=0?seconds<86400?`${Math.floor(seconds/3600)}h ${Math.floor(seconds%3600/60)}m`:`${Math.floor(seconds/86400)}d ${Math.floor(seconds%86400/3600)}h`:null,'Since last boot')}
   </div>`;
 }
